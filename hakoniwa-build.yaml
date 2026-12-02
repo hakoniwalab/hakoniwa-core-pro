@@ -12,10 +12,10 @@ limits:
   client_name_len_max: 64
   service_name_len_max: 128
 
-# Keep the legacy untagged hakopy artifact by default. Foundation builds set
-# this to true so incompatible CPython ABIs fail safely at import discovery.
+# Build one Stable ABI extension that imports on CPython 3.12 and later.
+# Use soabi or legacy only for consumers that require the older naming modes.
 python:
-  soabi: false
+  binding_mode: abi3
 
 # Experimental opt-in for Windows consumers that load callback-backed Endpoint
 # code from a DLL. The default preserves the historical static assets library.

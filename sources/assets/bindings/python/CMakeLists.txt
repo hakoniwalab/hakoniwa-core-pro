@@ -15,11 +15,56 @@ set(
     CACHE FILEPATH
     "Explicit Python interpreter used to build hakopy"
 )
-option(
-    HAKO_PYTHON_WITH_SOABI
-    "Build hakopy as a standard SOABI-tagged Python extension module"
-    OFF
+set(_HAKO_PYTHON_BINDING_MODE_WAS_SET FALSE)
+if(DEFINED HAKO_PYTHON_BINDING_MODE)
+    set(_HAKO_PYTHON_BINDING_MODE_WAS_SET TRUE)
+endif()
+
+if(_HAKO_PYTHON_BINDING_MODE_WAS_SET AND DEFINED HAKO_PYTHON_WITH_SOABI)
+    message(FATAL_ERROR
+        "HAKO_PYTHON_BINDING_MODE and deprecated HAKO_PYTHON_WITH_SOABI "
+        "cannot be specified together"
+    )
+endif()
+
+if(NOT _HAKO_PYTHON_BINDING_MODE_WAS_SET AND DEFINED HAKO_PYTHON_WITH_SOABI)
+    string(TOUPPER "${HAKO_PYTHON_WITH_SOABI}" _HAKO_PYTHON_WITH_SOABI)
+    if(_HAKO_PYTHON_WITH_SOABI STREQUAL "ON")
+        set(_HAKO_PYTHON_BINDING_MODE_DEFAULT "soabi")
+    elseif(_HAKO_PYTHON_WITH_SOABI STREQUAL "OFF")
+        set(_HAKO_PYTHON_BINDING_MODE_DEFAULT "legacy")
+    else()
+        message(FATAL_ERROR
+            "HAKO_PYTHON_WITH_SOABI accepts only ON or OFF; got: "
+            "${HAKO_PYTHON_WITH_SOABI}"
+        )
+    endif()
+    message(DEPRECATION
+        "HAKO_PYTHON_WITH_SOABI is deprecated; use "
+        "HAKO_PYTHON_BINDING_MODE=${_HAKO_PYTHON_BINDING_MODE_DEFAULT}"
+    )
+    # Do not retain both cache keys: a later reconfigure must not look like a
+    # caller supplied the old and new options together.
+    unset(HAKO_PYTHON_WITH_SOABI CACHE)
+    unset(HAKO_PYTHON_WITH_SOABI)
+else()
+    set(_HAKO_PYTHON_BINDING_MODE_DEFAULT "abi3")
+endif()
+
+set(
+    HAKO_PYTHON_BINDING_MODE
+    "${_HAKO_PYTHON_BINDING_MODE_DEFAULT}"
+    CACHE STRING
+    "hakopy binding mode: abi3, soabi, or legacy"
 )
+set_property(CACHE HAKO_PYTHON_BINDING_MODE PROPERTY STRINGS abi3 soabi legacy)
+set(_HAKO_PYTHON_BINDING_MODES abi3 soabi legacy)
+if(NOT HAKO_PYTHON_BINDING_MODE IN_LIST _HAKO_PYTHON_BINDING_MODES)
+    message(FATAL_ERROR
+        "HAKO_PYTHON_BINDING_MODE must be abi3, soabi, or legacy; got: "
+        "${HAKO_PYTHON_BINDING_MODE}"
+    )
+endif()
 
 if(HAKO_PYTHON_EXECUTABLE)
     message(STATUS "Using explicitly selected Python: ${HAKO_PYTHON_EXECUTABLE}")
@@ -42,7 +87,14 @@ elseif(UNIX)
     endif()
 endif()
 
-if(HAKO_PYTHON_WITH_SOABI)
+if(HAKO_PYTHON_BINDING_MODE STREQUAL "abi3")
+    find_package(Python 3.12 COMPONENTS Interpreter Development.SABIModule REQUIRED)
+    Python_add_library(
+        hako_asset_python MODULE USE_SABI 3.12 WITH_SOABI
+        src/hako_asset_python.cpp
+    )
+    set(HAKO_PYTHON_LIBS Python::SABIModule)
+elseif(HAKO_PYTHON_BINDING_MODE STREQUAL "soabi")
     find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
     Python_add_library(
         hako_asset_python MODULE WITH_SOABI
@@ -77,7 +129,7 @@ else()
 endif()
 
 message(STATUS "CMAKE_VERSION:${CMAKE_VERSION}" )
-message(STATUS "HAKO_PYTHON_WITH_SOABI:${HAKO_PYTHON_WITH_SOABI}" )
+message(STATUS "HAKO_PYTHON_BINDING_MODE:${HAKO_PYTHON_BINDING_MODE}" )
 message(STATUS "Python_EXECUTABLE:${Python_EXECUTABLE}" )
 message(STATUS "Python_VERSION:${Python_VERSION}" )
 message(STATUS "Python_SOABI:${Python_SOABI}" )
@@ -120,12 +172,12 @@ set_target_properties(hako_asset_python PROPERTIES
     OUTPUT_NAME "hakopy"
 )
 
-# Legacy mode keeps the historical untagged extension filename. SOABI mode
-# leaves the suffix selected by Python_add_library(... WITH_SOABI).
+# Legacy mode keeps the historical untagged extension filename. abi3 and
+# SOABI modes leave the suffix selected by Python_add_library(... WITH_SOABI).
 # - Windows: .pyd
 # - macOS: .so
 # - Linux: .so (デフォルト)
-if(NOT HAKO_PYTHON_WITH_SOABI)
+if(HAKO_PYTHON_BINDING_MODE STREQUAL "legacy")
     if(WIN32)
         set_target_properties(hako_asset_python PROPERTIES SUFFIX ".pyd")
     elseif(APPLE)

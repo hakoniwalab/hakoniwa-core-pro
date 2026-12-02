@@ -27,6 +27,8 @@ MANIFEST_TO_NATIVE_KEY = {
     "client_name_len_max": "HAKO_CLIENT_NAMELEN_MAX",
     "service_name_len_max": "HAKO_SERVICE_NAMELEN_MAX",
 }
+PYTHON_BINDING_MODES = frozenset({"abi3", "soabi", "legacy"})
+PYTHON_ABI_FLOOR = "3.12"
 
 
 class HakoError(RuntimeError):
@@ -164,14 +166,31 @@ def resolve_config(raw: Mapping[str, Any]) -> Dict[str, Any]:
     python_config = raw.get("python", {})
     if not isinstance(python_config, Mapping):
         raise ConfigError("python must be a mapping")
-    unknown_python = sorted(set(python_config) - {"soabi"})
+    unknown_python = sorted(set(python_config) - {"binding_mode", "soabi"})
     if unknown_python:
         raise ConfigError(
             f"unknown key(s) under python: {', '.join(unknown_python)}"
         )
-    soabi = python_config.get("soabi", False)
-    if not isinstance(soabi, bool):
-        raise ConfigError("python.soabi must be a boolean")
+    if "binding_mode" in python_config and "soabi" in python_config:
+        raise ConfigError(
+            "python.binding_mode and deprecated python.soabi cannot be used together"
+        )
+    if "binding_mode" in python_config:
+        binding_mode = python_config["binding_mode"]
+        if not isinstance(binding_mode, str) or binding_mode not in PYTHON_BINDING_MODES:
+            raise ConfigError("python.binding_mode must be abi3, soabi, or legacy")
+    elif "soabi" in python_config:
+        soabi = python_config["soabi"]
+        if not isinstance(soabi, bool):
+            raise ConfigError("python.soabi must be a boolean")
+        binding_mode = "soabi" if soabi else "legacy"
+        print(
+            "DEPRECATION: python.soabi is deprecated; use "
+            f"python.binding_mode: {binding_mode}",
+            file=sys.stderr,
+        )
+    else:
+        binding_mode = "abi3"
     features_config = raw.get("features", {})
     if not isinstance(features_config, Mapping):
         raise ConfigError("features must be a mapping")
@@ -200,7 +219,7 @@ def resolve_config(raw: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         "version": 1,
         "limits": resolved_limits,
-        "python": {"soabi": soabi},
+        "python": {"binding_mode": binding_mode},
         "features": features,
         "validation": {"tests": tests},
     }
@@ -270,9 +289,7 @@ def render_resolved_manifest(
             "  core_shared: "
             + ("true" if cfg["features"]["core_shared"] else "false"),
             "python:",
-            f"  soabi: {'true' if cfg['python']['soabi'] else 'false'}",
-            "validation:",
-            f"  tests: {'true' if cfg['validation']['tests'] else 'false'}",
+            f"  binding_mode: {cfg['python']['binding_mode']}",
         ]
     )
     if python_build is not None:
@@ -284,11 +301,20 @@ def render_resolved_manifest(
             "major",
             "minor",
             "abi",
+            "abi_floor",
             "extension_suffix",
             "artifact_name",
         ):
+            if key == "abi_floor" and key not in python_build:
+                continue
             value = python_build.get(key, "unknown")
             lines.append(f"    {key}: {_yaml_scalar(value)}")
+    lines.extend(
+        [
+            "validation:",
+            f"  tests: {'true' if cfg['validation']['tests'] else 'false'}",
+        ]
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -389,10 +415,14 @@ def doctor(
     )
     checks.append(("CMakeLists.txt", (root / "CMakeLists.txt").is_file(), "CMakeLists.txt"))
 
-    print(
-        "Requested hakopy artifact: "
-        + ("SOABI-tagged" if cfg["python"]["soabi"] else "legacy untagged")
-    )
+    print(f"Requested hakopy binding mode: {cfg['python']['binding_mode']}")
+    visible_hakopy = _visible_hakopy_artifacts()
+    if len(visible_hakopy) > 1:
+        print(
+            "WARNING: multiple hakopy extension files are visible to the selected "
+            "interpreter: " + ", ".join(str(path) for path in visible_hakopy),
+            file=sys.stderr,
+        )
     print(
         "Windows callback assets: "
         + ("shared (experimental)" if cfg["features"]["callback_assets_shared"] else "static (default)")
@@ -563,9 +593,36 @@ def _normalized_python_abi(soabi: str, extension_suffix: str) -> str:
     return ""
 
 
+def _visible_hakopy_artifacts(
+    search_paths: list[str] | None = None,
+) -> list[Path]:
+    """Return hakopy extensions visible on the selected interpreter's paths."""
+    roots = list(sys.path if search_paths is None else search_paths)
+    configured_prefix = os.environ.get("HAKO_INSTALL_PREFIX")
+    configured_install_dir = os.environ.get("HAKO_PYTHON_INSTALL_DIR")
+    if configured_install_dir:
+        python_install_dir = Path(configured_install_dir)
+        if not python_install_dir.is_absolute() and configured_prefix:
+            python_install_dir = Path(configured_prefix) / python_install_dir
+        roots.append(str(python_install_dir))
+    elif configured_prefix:
+        roots.append(str(Path(configured_prefix) / "share" / "hakoniwa" / "python"))
+    found: set[Path] = set()
+    for entry in roots:
+        if not entry:
+            entry = str(Path.cwd())
+        root = Path(entry)
+        if not root.is_dir():
+            continue
+        for candidate in root.glob("hakopy*"):
+            if candidate.is_file() and candidate.suffix.lower() in {".so", ".pyd"}:
+                found.add(candidate.resolve())
+    return sorted(found)
+
+
 def _python_build_metadata(
     build_dir: Path,
-    with_soabi: bool,
+    binding_mode: str,
 ) -> Dict[str, Any]:
     executable = _cmake_cache_value(build_dir, "Python_EXECUTABLE")
     if executable == "unknown" or not Path(executable).is_file():
@@ -602,16 +659,24 @@ def _python_build_metadata(
     metadata["abi"] = _normalized_python_abi(
         metadata["abi"], metadata["extension_suffix"]
     )
-    if with_soabi and (not metadata["abi"] or not metadata["extension_suffix"]):
+    if binding_mode == "soabi" and (
+        not metadata["abi"] or not metadata["extension_suffix"]
+    ):
         raise HakoError(
             "ABI-tagged extension metadata is unavailable from configured Python: "
             f"{executable}"
         )
-    metadata["artifact_name"] = (
-        f"hakopy{metadata['extension_suffix']}"
-        if with_soabi
-        else ("hakopy.pyd" if sys.platform == "win32" else "hakopy.so")
-    )
+    if binding_mode == "abi3":
+        metadata["abi"] = "abi3"
+        metadata["abi_floor"] = PYTHON_ABI_FLOOR
+        metadata["extension_suffix"] = (
+            ".pyd" if sys.platform == "win32" else ".abi3.so"
+        )
+        metadata["artifact_name"] = f"hakopy{metadata['extension_suffix']}"
+    elif binding_mode == "soabi":
+        metadata["artifact_name"] = f"hakopy{metadata['extension_suffix']}"
+    else:
+        metadata["artifact_name"] = "hakopy.pyd" if sys.platform == "win32" else "hakopy.so"
     return metadata
 
 
@@ -621,7 +686,7 @@ def _write_resolved_build_metadata(
     cfg: Mapping[str, Any],
     build_dir: Path,
 ) -> Dict[str, Any]:
-    python_build = _python_build_metadata(build_dir, cfg["python"]["soabi"])
+    python_build = _python_build_metadata(build_dir, cfg["python"]["binding_mode"])
     _atomic_write(
         native_defaults.parent / "resolved-build.yaml",
         render_resolved_manifest(manifest, native_defaults, cfg, python_build),
@@ -779,14 +844,25 @@ def write_receipt(
     lines.extend(
         [
             "python:",
-            "  binding_mode: "
-            + ("soabi" if cfg["python"]["soabi"] else "legacy"),
+            f"  binding_mode: {cfg['python']['binding_mode']}",
             f"  implementation: {_yaml_scalar(python_build['implementation'])}",
             f"  executable: {_yaml_scalar(python_build['executable'])}",
             f"  version: {_yaml_scalar(python_build['version'])}",
             f"  major: {python_build['major']}",
             f"  minor: {python_build['minor']}",
-            f"  soabi: {_yaml_scalar(python_build['abi'])}",
+        ]
+    )
+    if cfg["python"]["binding_mode"] == "abi3":
+        lines.extend(
+            [
+                f"  abi: {_yaml_scalar(python_build['abi'])}",
+                f"  abi_floor: {_yaml_scalar(python_build['abi_floor'])}",
+            ]
+        )
+    else:
+        lines.append(f"  soabi: {_yaml_scalar(python_build['abi'])}")
+    lines.extend(
+        [
             f"  extension_suffix: {_yaml_scalar(python_build['extension_suffix'])}",
             f"  artifact: {_yaml_scalar(python_artifacts[0])}",
         ]
@@ -921,9 +997,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.python_executable
                 else None
             ),
-            "HAKO_PYTHON_WITH_SOABI": (
-                "ON" if cfg["python"]["soabi"] else "OFF"
-            ),
+            "HAKO_PYTHON_BINDING_MODE": cfg["python"]["binding_mode"],
             "HAKO_CALLBACK_ASSETS_SHARED": (
                 "ON" if cfg["features"]["callback_assets_shared"] else "OFF"
             ),
