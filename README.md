@@ -450,6 +450,14 @@ python3 tools/hako.py build \
 
 未指定時は従来どおりのPython探索を維持します。
 
+`--install-dir`を指定したbuildでは、`hakopy`の配置先は既定で
+`<install-dir>/share/hakoniwa/python`になります（Component Receiptが記録する場所）。
+interpreterのsite-packagesなどprefixの外へは配置しません。別の場所が必要な場合だけ
+`--python-install-dir`で明示します。`hako.py install`は`cmake --install`の前に
+buildの配置先を確認し、`hakopy`の配置先が`<install-dir>/share/hakoniwa/python`と
+異なるbuildはエラーにします（何も書き込みません）。Core設定ファイルの配置先
+（`--core-config-dir`、未指定時は`/etc/hakoniwa`）がprefixの外にある場合は警告します。
+
 マニフェストは次の7項目をすべて正整数で指定します。未知の項目、項目の不足、
 `version: 1` 以外のバージョンはエラーになります。
 

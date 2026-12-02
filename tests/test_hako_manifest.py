@@ -406,6 +406,103 @@ validation:
                 self.assertEqual(result, 1)
                 self.assertEqual(observed, [mode])
 
+    def test_build_keeps_python_install_dir_inside_explicit_prefix(self):
+        config = HAKO.resolve_config(
+            HAKO.load_simple_yaml(REPO_ROOT / "hakoniwa-build.yaml")
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix = Path(temporary).resolve() / "prefix"
+            cases = (
+                (["--install-dir", str(prefix)],
+                 str(prefix / "share" / "hakoniwa" / "python")),
+                (["--install-dir", str(prefix), "--python-install-dir",
+                  str(prefix / "custom")],
+                 str(prefix / "custom")),
+                ([], None),
+            )
+            for extra, expected in cases:
+                with self.subTest(extra=extra):
+                    observed: list[str | None] = []
+
+                    def fake_build(_native_defaults, _native_args):
+                        observed.append(
+                            HAKO.os.environ.get("HAKO_PYTHON_INSTALL_DIR")
+                        )
+                        return 1
+
+                    with patch.dict(HAKO.os.environ, {}, clear=False), patch.object(
+                        HAKO,
+                        "prepare_build_config",
+                        return_value=(
+                            REPO_ROOT / "hakoniwa-build.yaml",
+                            REPO_ROOT / ".hako" / "hako_build_defaults.conf",
+                            config,
+                        ),
+                    ), patch.object(HAKO, "build", side_effect=fake_build):
+                        HAKO.os.environ.pop("HAKO_PYTHON_INSTALL_DIR", None)
+                        HAKO.main(["build", *extra])
+
+                    self.assertEqual(observed, [expected])
+
+    def _write_cache(self, build: Path, values: dict[str, str]) -> None:
+        build.mkdir(parents=True, exist_ok=True)
+        (build / "CMakeCache.txt").write_text(
+            "".join(f"{key}:PATH={value}\n" for key, value in values.items()),
+            encoding="utf-8",
+        )
+
+    def test_install_refuses_python_destination_outside_prefix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            prefix = root / "prefix"
+            self._write_cache(build, {
+                "HAKO_PYTHON_INSTALL_DIR": str(root / "site-packages"),
+            })
+            with self.assertRaises(HAKO.HakoError) as raised:
+                HAKO.check_install_destinations(build, prefix)
+            self.assertIn(
+                str(prefix / "share" / "hakoniwa" / "python"),
+                str(raised.exception),
+            )
+            self.assertFalse(prefix.exists())
+
+    def test_install_accepts_python_destination_at_receipt_location(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            prefix = root / "prefix"
+            for value in (
+                str(prefix / "share" / "hakoniwa" / "python"),
+                "share/hakoniwa/python",
+            ):
+                with self.subTest(value=value):
+                    build = root / f"build-{len(value)}"
+                    self._write_cache(build, {"HAKO_PYTHON_INSTALL_DIR": value})
+                    HAKO.check_install_destinations(build, prefix)
+
+    def test_install_warns_when_core_config_is_outside_prefix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            prefix = root / "prefix"
+            for value, warned in (
+                (str(root / "etc" / "hakoniwa"), True),
+                (str(prefix / "etc"), False),
+            ):
+                with self.subTest(value=value):
+                    build = root / f"build-{warned}"
+                    self._write_cache(build, {
+                        "HAKO_PYTHON_INSTALL_DIR": str(
+                            prefix / "share" / "hakoniwa" / "python"
+                        ),
+                        "HAKO_CORE_CONFIG_INSTALL_DIR": value,
+                    })
+                    with patch.object(HAKO.sys, "stderr") as stderr:
+                        HAKO.check_install_destinations(build, prefix)
+                    written = "".join(
+                        call.args[0] for call in stderr.write.call_args_list
+                    )
+                    self.assertEqual("outside the prefix" in written, warned)
+
     def test_python_cmake_defines_all_binding_modes_and_abi3_target(self):
         cmake = (
             REPO_ROOT / "sources" / "assets" / "bindings" / "python" / "CMakeLists.txt"

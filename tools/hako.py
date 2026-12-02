@@ -893,6 +893,44 @@ def remove_stale_python_artifacts(
     return removed
 
 
+def _resolved_cache_dir(build_dir: Path, key: str, install_dir: Path) -> Path | None:
+    value = _cmake_cache_value(build_dir, key)
+    if value == "unknown" or not value.strip():
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        path = install_dir / path
+    return path.resolve()
+
+
+def check_install_destinations(build_dir: Path, install_dir: Path) -> None:
+    """Refuse an install whose hakopy would land outside the Receipt contract.
+
+    The Receipt lists hakopy under <prefix>/share/hakoniwa/python, so a build
+    configured for another Python destination (for example the interpreter's
+    site-packages, the CMake default when no prefix was given at build time)
+    must not be installed with this prefix: it would write outside the prefix.
+    """
+    prefix = install_dir.resolve()
+    expected = prefix / "share" / "hakoniwa" / "python"
+    python_dir = _resolved_cache_dir(build_dir, "HAKO_PYTHON_INSTALL_DIR", prefix)
+    if python_dir is not None and python_dir != expected:
+        raise HakoError(
+            "this build installs hakopy to "
+            f"{python_dir}, but `hako.py install --install-dir {install_dir}` "
+            f"expects {expected}; rebuild with `hako.py build --install-dir "
+            f"{install_dir}` (or --python-install-dir {expected})"
+        )
+    config_dir = _resolved_cache_dir(build_dir, "HAKO_CORE_CONFIG_INSTALL_DIR", prefix)
+    if config_dir is not None and prefix not in (config_dir, *config_dir.parents):
+        print(
+            "WARNING: the Core config file is installed outside the prefix: "
+            f"{config_dir} (set --core-config-dir at build time to keep it "
+            "inside the prefix)",
+            file=sys.stderr,
+        )
+
+
 def install(
     build_dir: Path,
     install_dir: Path,
@@ -906,6 +944,7 @@ def install(
         raise HakoError(
             f"configured build tree not found: {build_dir}; run hako.py build first"
         )
+    check_install_destinations(build_dir, install_dir)
     install_dir.mkdir(parents=True, exist_ok=True)
     cmd = ["cmake", "--install", str(build_dir), "--prefix", str(install_dir)]
     if sys.platform == "win32":
@@ -990,7 +1029,18 @@ def main(argv: list[str] | None = None) -> int:
             "HAKO_PYTHON_INSTALL_DIR": (
                 str(_explicit_path(args.python_install_dir, root))
                 if args.python_install_dir
-                else None
+                else (
+                    # Keep hakopy inside the explicit prefix: the Receipt and
+                    # `hako.py install` expect <prefix>/share/hakoniwa/python.
+                    str(
+                        _explicit_path(args.install_dir, root)
+                        / "share"
+                        / "hakoniwa"
+                        / "python"
+                    )
+                    if args.install_dir
+                    else None
+                )
             ),
             "HAKO_PYTHON_EXECUTABLE": (
                 str(_explicit_path(args.python_executable, root))
