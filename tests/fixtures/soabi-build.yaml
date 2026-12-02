@@ -10,4 +10,4 @@ limits:
   service_name_len_max: 128
 
 python:
-  soabi: true
+  binding_mode: soabi

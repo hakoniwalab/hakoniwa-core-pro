@@ -162,7 +162,9 @@ Pythonモジュールは`python3-*`パッケージとして提供し、OSのPyth
 ## 説明
 
 * 依存関係は **lddの結果**を起点に設計し、**標準ライブラリは自動解決**、**自前ライブラリは明示**が原則。
-* `python3-hakopy` は **`dh_python3`** を使うことで、Python ABI に適合した `Depends`（例：`python3 (>= 3.12~)` 等）が自動的に付与される。
+* `python3-hakopy` は既定でStable ABI下限3.12の`hakopy.abi3.so`を収録する。buildは従来どおりdistributionのPython 3.12を使用し、利用側はCPython 3.12以降で`import hakopy`できる。
+* `debian/python3-hakopy.install`の`hakopy*.so` patternは、`hakopy.abi3.so`と従来のSOABI／legacy名のすべてを扱う。`dh_python3 --no-ext-rename`によりabi3の名前を保持する。
+* `python3-hakopy` は **`dh_python3`** を使うことで、必要なPython依存（例：`python3 (>= 3.12~)` 等）が自動的に付与される。
 * 将来的にリンク構成が変わったら（例：`libassets.so` が `libconductor.so` へリンクしなくなる等）、**この依存を削る/追加する**だけでよい。
 * 実行時に `dlopen` で読ませる内部 .so は、公開ランタイムに含めず **私有ディレクトリ**（`/usr/lib/$(DEB_HOST_MULTIARCH)/hakoniwa-core/`）へ置くと、**不要な依存を増やさず**に済む。
 

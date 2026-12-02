@@ -113,7 +113,7 @@ limits:
 """
                     )
 
-    def test_python_soabi_defaults_to_legacy_false(self):
+    def test_python_binding_mode_defaults_to_abi3(self):
         config = self.load(
             """version: 1
 limits:
@@ -126,11 +126,10 @@ limits:
   service_name_len_max: 128
 """
         )
-        self.assertFalse(config["python"]["soabi"])
+        self.assertEqual(config["python"]["binding_mode"], "abi3")
 
-    def test_python_soabi_accepts_explicit_boolean(self):
-        config = self.load(
-            """version: 1
+    def test_python_binding_mode_accepts_every_mode(self):
+        base = """version: 1
 limits:
   asset_num: 16
   pdu_channel_max: 8192
@@ -140,10 +139,28 @@ limits:
   client_name_len_max: 64
   service_name_len_max: 128
 python:
-  soabi: true
 """
-        )
-        self.assertTrue(config["python"]["soabi"])
+        for mode in ("abi3", "soabi", "legacy"):
+            with self.subTest(mode=mode):
+                config = self.load(base + f"  binding_mode: {mode}\n")
+                self.assertEqual(config["python"]["binding_mode"], mode)
+
+    def test_deprecated_python_soabi_maps_to_binding_mode(self):
+        base = """version: 1
+limits:
+  asset_num: 16
+  pdu_channel_max: 8192
+  recv_event_max: 4096
+  service_client_max: 256
+  service_max: 1024
+  client_name_len_max: 64
+  service_name_len_max: 128
+python:
+"""
+        for old_value, mode in (("true", "soabi"), ("false", "legacy")):
+            with self.subTest(old_value=old_value):
+                config = self.load(base + f"  soabi: {old_value}\n")
+                self.assertEqual(config["python"]["binding_mode"], mode)
 
     def test_python_soabi_rejects_non_boolean_and_unknown_keys(self):
         base = """version: 1
@@ -161,6 +178,23 @@ python:
             self.load(base + "  soabi: yes\n")
         with self.assertRaisesRegex(HAKO.ConfigError, "unknown key"):
             self.load(base + "  soabi: false\n  extra: true\n")
+
+    def test_python_binding_mode_rejects_conflict_and_invalid_value(self):
+        base = """version: 1
+limits:
+  asset_num: 16
+  pdu_channel_max: 8192
+  recv_event_max: 4096
+  service_client_max: 256
+  service_max: 1024
+  client_name_len_max: 64
+  service_name_len_max: 128
+python:
+"""
+        with self.assertRaisesRegex(HAKO.ConfigError, "cannot be used together"):
+            self.load(base + "  binding_mode: abi3\n  soabi: false\n")
+        with self.assertRaisesRegex(HAKO.ConfigError, "must be abi3, soabi, or legacy"):
+            self.load(base + "  binding_mode: portable\n")
 
     def test_callback_assets_shared_is_explicit_opt_in(self):
         base = """version: 1
@@ -296,6 +330,17 @@ validation:
             )
         self.assertEqual(result, 1)
 
+    def test_visible_hakopy_artifacts_finds_multiple_modes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            python_dir = Path(temporary)
+            for name in ("hakopy.abi3.so", "hakopy.cpython-312-darwin.so"):
+                (python_dir / name).touch()
+            (python_dir / "hakopy-notes.txt").touch()
+            self.assertEqual(
+                [path.name for path in HAKO._visible_hakopy_artifacts([temporary])],
+                ["hakopy.abi3.so", "hakopy.cpython-312-darwin.so"],
+            )
+
     def test_build_propagates_selected_test_profile_to_native_driver(self):
         base_config = HAKO.resolve_config(
             HAKO.load_simple_yaml(REPO_ROOT / "hakoniwa-build.yaml")
@@ -331,6 +376,154 @@ validation:
 
                 self.assertEqual(result, 1)
                 self.assertEqual(observed, [expected])
+
+    def test_build_propagates_each_python_binding_mode(self):
+        base_config = HAKO.resolve_config(
+            HAKO.load_simple_yaml(REPO_ROOT / "hakoniwa-build.yaml")
+        )
+        for mode in ("abi3", "soabi", "legacy"):
+            with self.subTest(mode=mode):
+                config = {**base_config, "python": {"binding_mode": mode}}
+                observed: list[str | None] = []
+
+                def fake_build(_native_defaults, _native_args):
+                    observed.append(
+                        HAKO.os.environ.get("HAKO_PYTHON_BINDING_MODE")
+                    )
+                    return 1
+
+                with patch.object(
+                    HAKO,
+                    "prepare_build_config",
+                    return_value=(
+                        REPO_ROOT / "hakoniwa-build.yaml",
+                        REPO_ROOT / ".hako" / "hako_build_defaults.conf",
+                        config,
+                    ),
+                ), patch.object(HAKO, "build", side_effect=fake_build):
+                    result = HAKO.main(["build"])
+
+                self.assertEqual(result, 1)
+                self.assertEqual(observed, [mode])
+
+    def test_build_keeps_python_install_dir_inside_explicit_prefix(self):
+        config = HAKO.resolve_config(
+            HAKO.load_simple_yaml(REPO_ROOT / "hakoniwa-build.yaml")
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix = Path(temporary).resolve() / "prefix"
+            cases = (
+                (["--install-dir", str(prefix)],
+                 str(prefix / "share" / "hakoniwa" / "python")),
+                (["--install-dir", str(prefix), "--python-install-dir",
+                  str(prefix / "custom")],
+                 str(prefix / "custom")),
+                ([], None),
+            )
+            for extra, expected in cases:
+                with self.subTest(extra=extra):
+                    observed: list[str | None] = []
+
+                    def fake_build(_native_defaults, _native_args):
+                        observed.append(
+                            HAKO.os.environ.get("HAKO_PYTHON_INSTALL_DIR")
+                        )
+                        return 1
+
+                    with patch.dict(HAKO.os.environ, {}, clear=False), patch.object(
+                        HAKO,
+                        "prepare_build_config",
+                        return_value=(
+                            REPO_ROOT / "hakoniwa-build.yaml",
+                            REPO_ROOT / ".hako" / "hako_build_defaults.conf",
+                            config,
+                        ),
+                    ), patch.object(HAKO, "build", side_effect=fake_build):
+                        HAKO.os.environ.pop("HAKO_PYTHON_INSTALL_DIR", None)
+                        HAKO.main(["build", *extra])
+
+                    self.assertEqual(observed, [expected])
+
+    def _write_cache(self, build: Path, values: dict[str, str]) -> None:
+        build.mkdir(parents=True, exist_ok=True)
+        (build / "CMakeCache.txt").write_text(
+            "".join(f"{key}:PATH={value}\n" for key, value in values.items()),
+            encoding="utf-8",
+        )
+
+    def test_install_refuses_python_destination_outside_prefix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            prefix = root / "prefix"
+            self._write_cache(build, {
+                "HAKO_PYTHON_INSTALL_DIR": str(root / "site-packages"),
+            })
+            with self.assertRaises(HAKO.HakoError) as raised:
+                HAKO.check_install_destinations(build, prefix)
+            self.assertIn(
+                str(prefix / "share" / "hakoniwa" / "python"),
+                str(raised.exception),
+            )
+            self.assertFalse(prefix.exists())
+
+    def test_install_accepts_python_destination_at_receipt_location(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            prefix = root / "prefix"
+            for value in (
+                str(prefix / "share" / "hakoniwa" / "python"),
+                "share/hakoniwa/python",
+            ):
+                with self.subTest(value=value):
+                    build = root / f"build-{len(value)}"
+                    self._write_cache(build, {"HAKO_PYTHON_INSTALL_DIR": value})
+                    HAKO.check_install_destinations(build, prefix)
+
+    def test_install_warns_when_core_config_is_outside_prefix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            prefix = root / "prefix"
+            for value, warned in (
+                (str(root / "etc" / "hakoniwa"), True),
+                (str(prefix / "etc"), False),
+            ):
+                with self.subTest(value=value):
+                    build = root / f"build-{warned}"
+                    self._write_cache(build, {
+                        "HAKO_PYTHON_INSTALL_DIR": str(
+                            prefix / "share" / "hakoniwa" / "python"
+                        ),
+                        "HAKO_CORE_CONFIG_INSTALL_DIR": value,
+                    })
+                    with patch.object(HAKO.sys, "stderr") as stderr:
+                        HAKO.check_install_destinations(build, prefix)
+                    written = "".join(
+                        call.args[0] for call in stderr.write.call_args_list
+                    )
+                    self.assertEqual("outside the prefix" in written, warned)
+
+    def test_install_rpath_is_relative_on_linux_and_macos(self):
+        top = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        python = (
+            REPO_ROOT / "sources" / "assets" / "bindings" / "python" / "CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn('CMAKE_INSTALL_RPATH "$ORIGIN;$ORIGIN/../lib"', top)
+        self.assertIn('CMAKE_INSTALL_RPATH "@loader_path;@loader_path/../lib"', top)
+        self.assertIn('INSTALL_RPATH "$ORIGIN/${_HAKO_PYTHON_TO_LIB}"', python)
+        self.assertIn('INSTALL_RPATH "@loader_path/${_HAKO_PYTHON_TO_LIB}"', python)
+        # No absolute install prefix baked into hakopy (relocatable workspace).
+        self.assertNotIn('INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/lib"', python)
+
+    def test_python_cmake_defines_all_binding_modes_and_abi3_target(self):
+        cmake = (
+            REPO_ROOT / "sources" / "assets" / "bindings" / "python" / "CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("CACHE STRING", cmake)
+        self.assertIn("abi3 soabi legacy", cmake)
+        self.assertIn("Development.SABIModule", cmake)
+        self.assertIn("MODULE USE_SABI 3.12 WITH_SOABI", cmake)
+        self.assertIn("Python::SABIModule", cmake)
 
     def test_build_propagates_callback_assets_opt_in_to_native_driver(self):
         base_config = HAKO.resolve_config(
@@ -437,7 +630,7 @@ validation:
         config = HAKO.resolve_config(
             HAKO.load_simple_yaml(REPO_ROOT / "hakoniwa-build.yaml")
         )
-        config["python"]["soabi"] = True
+        config["python"]["binding_mode"] = "abi3"
         rendered = HAKO.render_resolved_manifest(
             Path("/repo/hakoniwa-build.yaml"),
             Path("/repo/.hako/hako_build_defaults.conf"),
@@ -448,21 +641,29 @@ validation:
                 "version": "3.12.10",
                 "major": 3,
                 "minor": 12,
-                "abi": "cpython-312-darwin",
-                "extension_suffix": ".cpython-312-darwin.so",
-                "artifact_name": "hakopy.cpython-312-darwin.so",
+                "abi": "abi3",
+                "abi_floor": "3.12",
+                "extension_suffix": ".abi3.so",
+                "artifact_name": "hakopy.abi3.so",
             },
         )
-        self.assertIn("  soabi: true", rendered)
+        self.assertIn("  binding_mode: abi3", rendered)
         self.assertIn("  callback_assets_shared: false", rendered)
         self.assertIn("  core_shared: false", rendered)
         self.assertIn("  tests: true", rendered)
         self.assertIn("    version: \"3.12.10\"", rendered)
-        self.assertIn("    abi: \"cpython-312-darwin\"", rendered)
+        self.assertIn("    abi: \"abi3\"", rendered)
+        self.assertIn("    abi_floor: \"3.12\"", rendered)
         self.assertIn(
-            "    artifact_name: \"hakopy.cpython-312-darwin.so\"",
+            "    artifact_name: \"hakopy.abi3.so\"",
             rendered,
         )
+        with tempfile.TemporaryDirectory() as temporary:
+            rendered_path = Path(temporary) / "resolved.yaml"
+            rendered_path.write_text(rendered, encoding="utf-8")
+            parsed = HAKO.load_simple_yaml(rendered_path)
+        self.assertEqual(parsed["python"]["resolved"]["abi"], "abi3")
+        self.assertEqual(parsed["validation"]["tests"], True)
 
     def test_python_abi_prefers_reported_soabi(self):
         self.assertEqual(
@@ -499,7 +700,7 @@ validation:
         with patch.object(
             HAKO, "_cmake_cache_value", return_value=sys.executable
         ), patch.object(HAKO.subprocess, "run", return_value=completed):
-            metadata = HAKO._python_build_metadata(Path("build"), True)
+            metadata = HAKO._python_build_metadata(Path("build"), "soabi")
         self.assertEqual(metadata["abi"], "cp312-win_amd64")
         self.assertEqual(metadata["artifact_name"], "hakopy.cp312-win_amd64.pyd")
 
@@ -522,7 +723,31 @@ validation:
             with self.assertRaisesRegex(
                 HAKO.HakoError, "ABI-tagged extension metadata is unavailable"
             ):
-                HAKO._python_build_metadata(Path("build"), True)
+                HAKO._python_build_metadata(Path("build"), "soabi")
+
+    def test_python_build_metadata_records_abi3_contract(self):
+        probe = {
+            "implementation": "CPython",
+            "executable": sys.executable,
+            "version": "3.12.10",
+            "major": 3,
+            "minor": 12,
+            "abi": "cpython-312-darwin",
+            "extension_suffix": ".cpython-312-darwin.so",
+        }
+        completed = subprocess.CompletedProcess(
+            [sys.executable], 0, stdout=json.dumps(probe), stderr=""
+        )
+        with patch.object(
+            HAKO, "_cmake_cache_value", return_value=sys.executable
+        ), patch.object(HAKO.subprocess, "run", return_value=completed), patch.object(
+            HAKO.sys, "platform", "darwin"
+        ):
+            metadata = HAKO._python_build_metadata(Path("build"), "abi3")
+        self.assertEqual(metadata["abi"], "abi3")
+        self.assertEqual(metadata["abi_floor"], "3.12")
+        self.assertEqual(metadata["extension_suffix"], ".abi3.so")
+        self.assertEqual(metadata["artifact_name"], "hakopy.abi3.so")
 
     def test_config_option_and_native_arguments_are_distinct(self):
         args = HAKO.create_parser().parse_args(
@@ -620,25 +845,33 @@ validation:
             )
             self.assertLess(len(artifacts), 10)
 
-    def test_install_transition_removes_only_stale_hakopy_extensions(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            prefix = Path(temp_dir)
-            python_dir = prefix / "share" / "hakoniwa" / "python"
-            python_dir.mkdir(parents=True)
-            expected = python_dir / "hakopy.cpython-312-darwin.so"
-            stale = python_dir / "hakopy.so"
-            unrelated = python_dir / "hakopy-notes.txt"
-            for path in (expected, stale, unrelated):
-                path.write_text("test\n", encoding="utf-8")
+    def test_install_transition_leaves_one_hakopy_for_every_mode(self):
+        expected_names = {
+            "abi3": "hakopy.abi3.so",
+            "soabi": "hakopy.cpython-312-darwin.so",
+            "legacy": "hakopy.so",
+        }
+        all_names = [*expected_names.values(), "hakopy.cp312-win_amd64.pyd", "hakopy.pyd"]
+        for mode, expected_name in expected_names.items():
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp_dir:
+                prefix = Path(temp_dir)
+                python_dir = prefix / "share" / "hakoniwa" / "python"
+                python_dir.mkdir(parents=True)
+                unrelated = python_dir / "hakopy-notes.txt"
+                unrelated.write_text("test\n", encoding="utf-8")
+                for name in all_names:
+                    (python_dir / name).write_text("test\n", encoding="utf-8")
 
-            removed = HAKO.remove_stale_python_artifacts(
-                prefix, {"artifact_name": expected.name}
-            )
+                HAKO.remove_stale_python_artifacts(
+                    prefix, {"artifact_name": expected_name}
+                )
 
-            self.assertEqual(removed, [stale])
-            self.assertTrue(expected.is_file())
-            self.assertFalse(stale.exists())
-            self.assertTrue(unrelated.is_file())
+                remaining = sorted(
+                    path.name for path in python_dir.glob("hakopy*")
+                    if path.suffix.lower() in {".so", ".pyd"}
+                )
+                self.assertEqual(remaining, [expected_name])
+                self.assertTrue(unrelated.is_file())
 
     def test_install_transition_requires_new_hakopy_before_cleanup(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -668,6 +901,51 @@ validation:
                     HAKO._normalized_architecture(machine),
                     architecture,
                 )
+
+    def test_receipt_records_abi3_fields_and_exact_artifact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            build.mkdir()
+            (build / "CMakeCache.txt").write_text(
+                "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/c++\n",
+                encoding="utf-8",
+            )
+            install = root / "install"
+            for name in ("bin/hako-cmd", "share/hakoniwa/python/hakopy.abi3.so"):
+                artifact = install / name
+                artifact.parent.mkdir(parents=True, exist_ok=True)
+                artifact.touch()
+            state = root / "state"
+            state.mkdir()
+            (state / "resolved-build.yaml").write_text("resolved\n", encoding="utf-8")
+            cfg = HAKO.resolve_config(
+                HAKO.load_simple_yaml(REPO_ROOT / "hakoniwa-build.yaml")
+            )
+            python_build = {
+                "implementation": "CPython",
+                "executable": "/opt/python3.12/bin/python3",
+                "version": "3.12.10",
+                "major": 3,
+                "minor": 12,
+                "abi": "abi3",
+                "abi_floor": "3.12",
+                "extension_suffix": ".abi3.so",
+                "artifact_name": "hakopy.abi3.so",
+            }
+            with patch.object(HAKO, "repo_root", return_value=root), patch.object(
+                HAKO.platform, "system", return_value="Darwin"
+            ):
+                receipt = HAKO.write_receipt(build, install, cfg, python_build, state)
+            text = receipt.read_text(encoding="utf-8")
+            self.assertIn("  binding_mode: abi3\n", text)
+            self.assertIn("  abi: \"abi3\"\n", text)
+            self.assertIn("  abi_floor: \"3.12\"\n", text)
+            self.assertIn("  extension_suffix: \".abi3.so\"\n", text)
+            self.assertIn(
+                "  artifact: \"share/hakoniwa/python/hakopy.abi3.so\"\n",
+                text,
+            )
 
     def test_posix_callback_assets_capability_matches_shared_artifact(self):
         with patch.object(HAKO.platform, "system", return_value="Linux"), patch.object(
@@ -774,6 +1052,7 @@ class StateDirectoryTests(unittest.TestCase):
             legacy.parent.mkdir()
             legacy.write_text("legacy")
             cfg = HAKO.resolve_config(HAKO.load_simple_yaml(REPO_ROOT / "hakoniwa-build.yaml"))
+            cfg["python"]["binding_mode"] = "legacy"
             python_build = dict(implementation="CPython", executable=sys.executable, version="3.12.0", major=3,
                                 minor=12, abi="test", extension_suffix=".so")
             with patch.object(HAKO, "repo_root", return_value=root), patch.object(
@@ -809,6 +1088,7 @@ class StateDirectoryTests(unittest.TestCase):
             state.mkdir()
             (state / "resolved-build.yaml").write_text("state")
             cfg = HAKO.resolve_config(HAKO.load_simple_yaml(REPO_ROOT / "hakoniwa-build.yaml"))
+            cfg["python"]["binding_mode"] = "legacy"
             python_build = dict(implementation="CPython", executable=sys.executable, version="3.12.0", major=3,
                                 minor=12, abi="test", extension_suffix=".pyd")
             with patch.object(HAKO, "repo_root", return_value=root), patch.object(

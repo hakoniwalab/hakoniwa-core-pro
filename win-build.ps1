@@ -31,6 +31,8 @@ param(
 
     [string]$PythonExecutable = $env:HAKO_PYTHON_EXECUTABLE,
 
+    [string]$PythonBindingMode = $env:HAKO_PYTHON_BINDING_MODE,
+
     [string]$PythonWithSoabi = $env:HAKO_PYTHON_WITH_SOABI,
 
     [string]$CallbackAssetsShared = $env:HAKO_CALLBACK_ASSETS_SHARED,
@@ -283,6 +285,9 @@ if (-not [string]::IsNullOrWhiteSpace($PythonInstallDir)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($PythonExecutable)) {
     $configureArgs += "-DHAKO_PYTHON_EXECUTABLE=$(Resolve-FullPath -Path $PythonExecutable)"
+}
+if (-not [string]::IsNullOrWhiteSpace($PythonBindingMode)) {
+    $configureArgs += "-DHAKO_PYTHON_BINDING_MODE=$PythonBindingMode"
 }
 if (-not [string]::IsNullOrWhiteSpace($PythonWithSoabi)) {
     $configureArgs += "-DHAKO_PYTHON_WITH_SOABI=$PythonWithSoabi"

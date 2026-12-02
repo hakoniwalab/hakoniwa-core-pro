@@ -544,7 +544,7 @@ static PyObject* py_hako_asset_service_server_create(PyObject*, PyObject* args) 
             PyErr_SetString(PyExc_TypeError, "asset_name must be a string or None");
             return NULL;
         }
-        asset_name = PyUnicode_AsUTF8(py_asset_name);
+        asset_name = PyUnicode_AsUTF8AndSize(py_asset_name, NULL);
         if (asset_name == NULL) {
             return NULL;
         }
@@ -742,7 +742,7 @@ static PyObject* py_hako_asset_service_client_create(PyObject*, PyObject* args) 
             PyErr_SetString(PyExc_TypeError, "asset_name must be a string or None");
             return NULL;
         }
-        asset_name = PyUnicode_AsUTF8(py_asset_name);
+        asset_name = PyUnicode_AsUTF8AndSize(py_asset_name, NULL);
         if (asset_name == NULL) {
             return NULL;
         }
@@ -1117,6 +1117,19 @@ static PyMethodDef hako_asset_python_methods[] = {
 //module creator
 PyMODINIT_FUNC PyInit_hakopy(void)
 {
+    int python_major = 0;
+    int python_minor = 0;
+    if (sscanf(Py_GetVersion(), "%d.%d", &python_major, &python_minor) != 2) {
+        PyErr_SetString(PyExc_ImportError,
+            "hakopy could not determine the running Python version");
+        return NULL;
+    }
+    if (python_major < 3 || (python_major == 3 && python_minor < 12)) {
+        PyErr_SetString(PyExc_ImportError,
+            "hakopy requires Python 3.12 or later");
+        return NULL;
+    }
+
     setup_signal_handler();
     static struct PyModuleDef hako_obj;
     hako_obj.m_base = PyModuleDef_HEAD_INIT;

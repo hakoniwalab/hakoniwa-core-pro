@@ -422,33 +422,48 @@ hakoniwa-core-pro では、PDU を介したリクエスト／レスポンス通�
 
 ### 標準ビルド（推奨）
 
-Python 3.12 から、リポジトリ直下の
+Python 3.12 以上（推奨 3.14）から、リポジトリ直下の
 [`hakoniwa-build.yaml`](hakoniwa-build.yaml) を指定してビルドします。
 `--config` を省略した場合は、実行時のカレントディレクトリにかかわらず、
 このリポジトリ直下のファイルが使用されます。明示指定した相対パスは、
 カレントディレクトリを基準に解決されます。
 
 ```sh
-python3.12 tools/hako.py doctor
-python3.12 tools/hako.py build
+python3 tools/hako.py doctor
+python3 tools/hako.py build
 ```
 
 別の構成を使う場合は、各サブコマンドの `--config` にマニフェストを指定します。
 
 ```sh
-python3.12 tools/hako.py doctor --config tests/fixtures/alternate-build.yaml
-python3.12 tools/hako.py build --config tests/fixtures/alternate-build.yaml
+python3 tools/hako.py doctor --config tests/fixtures/alternate-build.yaml
+python3 tools/hako.py build --config tests/fixtures/alternate-build.yaml
 ```
 
 ローカルFoundationなど、Python native bindingを特定のvenvと組み合わせる場合は、
 venvを作成したinterpreter実体を`--python-executable`で明示できます。
 
 ```sh
-python3.12 tools/hako.py build \
+python3 tools/hako.py build \
   --python-executable /path/to/foundation/python/bin/python
 ```
 
 未指定時は従来どおりのPython探索を維持します。
+
+`--install-dir`を指定したbuildでは、`hakopy`の配置先は既定で
+`<install-dir>/share/hakoniwa/python`になります（Component Receiptが記録する場所）。
+interpreterのsite-packagesなどprefixの外へは配置しません。別の場所が必要な場合だけ
+`--python-install-dir`で明示します。`hako.py install`は`cmake --install`の前に
+buildの配置先を確認し、`hakopy`の配置先が`<install-dir>/share/hakoniwa/python`と
+異なるbuildはエラーにします（何も書き込みません）。Core設定ファイルの配置先
+（`--core-config-dir`、未指定時は`/etc/hakoniwa`）がprefixの外にある場合は警告します。
+
+インストールした`hakopy`、ライブラリ、`hako-cmd`には、自分の場所からの相対の
+ライブラリ探索パス（Linux: `$ORIGIN`、macOS: `@loader_path`）が入ります。絶対パスは
+入れないため、prefixを移動しても動作し、`LD_LIBRARY_PATH`／`DYLD_LIBRARY_PATH`が
+無い場合でもシステムに残った古い`libassets`／`libconductor`を読みません。
+これらの環境変数を設定した場合はそちらが優先されます。Debianパッケージの
+build（`CMAKE_SKIP_RPATH=ON`）では入りません。
 
 マニフェストは次の7項目をすべて正整数で指定します。未知の項目、項目の不足、
 `version: 1` 以外のバージョンはエラーになります。
@@ -467,17 +482,36 @@ Python bindingの成果物形式は、任意の`python`セクションで指定�
 
 ```yaml
 python:
-  soabi: false
+  binding_mode: abi3
 ```
 
 | マニフェスト項目 | CMake設定 | 既定値 | 用途 |
 | --- | --- | --- | --- |
-| `python.soabi` | `HAKO_PYTHON_WITH_SOABI` | `false` | `true`の場合、選択されたPythonのSOABIを含む標準extension名で`hakopy`を生成する |
+| `python.binding_mode` | `HAKO_PYTHON_BINDING_MODE` | `abi3` | `abi3`、`soabi`、`legacy`から成果物形式を選ぶ |
 
-`python`セクションを省略した場合も`soabi: false`として解決され、従来の
-`hakopy.so`／`hakopy.pyd`を生成します。`soabi: true`は、異なるCPython ABIから
-untagged artifactへ暗黙fallbackさせない管理環境向けです。同じ通常のPython
-import pathへSOABI版とuntagged版を混在させないでください。
+各modeの意味は次のとおりです。
+
+| mode | 成果物名の例 | 対応するPython |
+| --- | --- | --- |
+| `abi3` | macOS／Linux: `hakopy.abi3.so`、Windows: `hakopy.pyd` | buildに使用したCPython 3.12だけでなく、CPython 3.12以降（3.13、3.14など） |
+| `soabi` | `hakopy.cpython-312-*.so`、`hakopy.cp312-*.pyd` | buildに使用したCPython ABI |
+| `legacy` | `hakopy.so`、`hakopy.pyd` | 従来互換のuntagged形式 |
+
+既定の`abi3`はStable ABIの下限を3.12としてbuildします。どのmodeでもPython側の
+利用方法は変わらず、`import hakopy`でimportします。abi3のファイル名は古いPython
+からも探索されるため、hakopy自身が実行中のversionを確認し、Python 3.12未満では
+明確な`ImportError`を返します。free-threaded版Pythonはabi3の対象外です。
+
+旧設定`python.soabi: true|false`も互換入力として受け付け、`true`は`soabi`、
+`false`は`legacy`へ変換してdeprecation noteを表示します。
+`python.binding_mode`と`python.soabi`の同時指定はエラーです。直接CMakeを呼ぶ場合も
+旧`HAKO_PYTHON_WITH_SOABI=ON|OFF`を同じ対応で利用できますが、
+`HAKO_PYTHON_BINDING_MODE`との同時指定はエラーです。
+
+`hako.py install`はinstall先にある別modeの`hakopy` extensionをstale artifactとして
+削除し、常に1ファイルだけを残します。同じ通常のPython import pathへabi3、SOABI、
+legacyの成果物を手作業で混在させないでください。`doctor`は選択したinterpreterの
+`sys.path`または`HAKO_PYTHON_INSTALL_DIR`に複数の`hakopy`が見える場合に警告します。
 
 Component testのbuildは、任意の`validation`セクションで指定します。
 
@@ -532,12 +566,12 @@ Component Receiptの`capabilities.core_shared`は、Windowsでは実際にbuild�
 static libraryからimport libraryに変わるため、Core PROとそれをlinkする
 Component（`hakoniwa-pdu-endpoint`、`hakoniwa-pdu-bridge-core`など）を再buildしてください。
 
-Windows版CPythonでは`sysconfig.get_config_var("SOABI")`が空でも、標準の
+`soabi` modeのWindows版CPythonでは`sysconfig.get_config_var("SOABI")`が空でも、標準の
 `EXT_SUFFIX`が`.cp312-win_amd64.pyd`のようなABIタグ付き名称を返す場合が
 あります。この場合、`hako.py`は`EXT_SUFFIX`から`cp312-win_amd64`を導出し、
 resolved manifestとReceiptのSOABI欄へ正規化して記録します。SOABIと
 ABIタグ付き`EXT_SUFFIX`のどちらからもABIを特定できない場合、
-`python.soabi: true`のbuild/installはエラーになり、untagged artifactへは
+`python.binding_mode: soabi`のbuild/installはエラーになり、untagged artifactへは
 fallbackしません。
 
 `hako.py` は検証済みの内容を
@@ -546,7 +580,8 @@ fallbackしません。
 Gitの管理対象ではありません。
 
 ビルド成功後のresolved manifestには、CMakeが実際に選択したPython実体、
-Python version、SOABI、extension suffixおよびartifact名も記録されます。
+Python version、ABI、extension suffixおよびartifact名も記録されます。abi3では
+`binding_mode: abi3`、`abi: abi3`、`abi_floor: "3.12"`も記録されます。
 `hako.py install`は同じ情報と実際に配置した`hakopy`への相対pathをComponent
 Receiptへ保存します。
 
