@@ -422,29 +422,29 @@ hakoniwa-core-pro では、PDU を介したリクエスト／レスポンス通�
 
 ### 標準ビルド（推奨）
 
-Python 3.12 から、リポジトリ直下の
+Python 3.12 以上（推奨 3.14）から、リポジトリ直下の
 [`hakoniwa-build.yaml`](hakoniwa-build.yaml) を指定してビルドします。
 `--config` を省略した場合は、実行時のカレントディレクトリにかかわらず、
 このリポジトリ直下のファイルが使用されます。明示指定した相対パスは、
 カレントディレクトリを基準に解決されます。
 
 ```sh
-python3.12 tools/hako.py doctor
-python3.12 tools/hako.py build
+python3 tools/hako.py doctor
+python3 tools/hako.py build
 ```
 
 別の構成を使う場合は、各サブコマンドの `--config` にマニフェストを指定します。
 
 ```sh
-python3.12 tools/hako.py doctor --config tests/fixtures/alternate-build.yaml
-python3.12 tools/hako.py build --config tests/fixtures/alternate-build.yaml
+python3 tools/hako.py doctor --config tests/fixtures/alternate-build.yaml
+python3 tools/hako.py build --config tests/fixtures/alternate-build.yaml
 ```
 
 ローカルFoundationなど、Python native bindingを特定のvenvと組み合わせる場合は、
 venvを作成したinterpreter実体を`--python-executable`で明示できます。
 
 ```sh
-python3.12 tools/hako.py build \
+python3 tools/hako.py build \
   --python-executable /path/to/foundation/python/bin/python
 ```
 
