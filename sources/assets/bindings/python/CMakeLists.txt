@@ -185,13 +185,6 @@ if(HAKO_PYTHON_BINDING_MODE STREQUAL "legacy")
     endif()
 endif()
 
-# macOS用のrpath設定: hakopy.soが依存するdylibを見つけられるようにする
-if(APPLE)
-    set_target_properties(hako_asset_python PROPERTIES
-        INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/lib"
-    )
-endif()
-
 # ライブラリをインストールする設定
 set(
     HAKO_PYTHON_INSTALL_DIR
@@ -199,6 +192,25 @@ set(
     CACHE PATH
     "Install destination for hakopy (absolute or relative to CMAKE_INSTALL_PREFIX)"
 )
+# hakopy finds <prefix>/lib relative to its own install directory (no absolute
+# path baked in, so a moved Foundation workspace keeps working).
+if(IS_ABSOLUTE "${HAKO_PYTHON_INSTALL_DIR}")
+    set(_HAKO_PYTHON_INSTALL_ABS "${HAKO_PYTHON_INSTALL_DIR}")
+else()
+    set(_HAKO_PYTHON_INSTALL_ABS "${CMAKE_INSTALL_PREFIX}/${HAKO_PYTHON_INSTALL_DIR}")
+endif()
+file(RELATIVE_PATH _HAKO_PYTHON_TO_LIB
+    "${_HAKO_PYTHON_INSTALL_ABS}" "${CMAKE_INSTALL_PREFIX}/lib")
+if(APPLE)
+    set_target_properties(hako_asset_python PROPERTIES
+        INSTALL_RPATH "@loader_path/${_HAKO_PYTHON_TO_LIB}"
+    )
+elseif(UNIX)
+    set_target_properties(hako_asset_python PROPERTIES
+        INSTALL_RPATH "$ORIGIN/${_HAKO_PYTHON_TO_LIB}"
+    )
+endif()
+
 install(TARGETS hako_asset_python
     LIBRARY DESTINATION "${HAKO_PYTHON_INSTALL_DIR}"
     RUNTIME DESTINATION "${HAKO_PYTHON_INSTALL_DIR}"

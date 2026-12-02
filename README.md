@@ -458,6 +458,13 @@ buildの配置先を確認し、`hakopy`の配置先が`<install-dir>/share/hako
 異なるbuildはエラーにします（何も書き込みません）。Core設定ファイルの配置先
 （`--core-config-dir`、未指定時は`/etc/hakoniwa`）がprefixの外にある場合は警告します。
 
+インストールした`hakopy`、ライブラリ、`hako-cmd`には、自分の場所からの相対の
+ライブラリ探索パス（Linux: `$ORIGIN`、macOS: `@loader_path`）が入ります。絶対パスは
+入れないため、prefixを移動しても動作し、`LD_LIBRARY_PATH`／`DYLD_LIBRARY_PATH`が
+無い場合でもシステムに残った古い`libassets`／`libconductor`を読みません。
+これらの環境変数を設定した場合はそちらが優先されます。Debianパッケージの
+build（`CMAKE_SKIP_RPATH=ON`）では入りません。
+
 マニフェストは次の7項目をすべて正整数で指定します。未知の項目、項目の不足、
 `version: 1` 以外のバージョンはエラーになります。
 

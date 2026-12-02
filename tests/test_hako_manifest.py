@@ -503,6 +503,18 @@ validation:
                     )
                     self.assertEqual("outside the prefix" in written, warned)
 
+    def test_install_rpath_is_relative_on_linux_and_macos(self):
+        top = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        python = (
+            REPO_ROOT / "sources" / "assets" / "bindings" / "python" / "CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn('CMAKE_INSTALL_RPATH "$ORIGIN;$ORIGIN/../lib"', top)
+        self.assertIn('CMAKE_INSTALL_RPATH "@loader_path;@loader_path/../lib"', top)
+        self.assertIn('INSTALL_RPATH "$ORIGIN/${_HAKO_PYTHON_TO_LIB}"', python)
+        self.assertIn('INSTALL_RPATH "@loader_path/${_HAKO_PYTHON_TO_LIB}"', python)
+        # No absolute install prefix baked into hakopy (relocatable workspace).
+        self.assertNotIn('INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/lib"', python)
+
     def test_python_cmake_defines_all_binding_modes_and_abi3_target(self):
         cmake = (
             REPO_ROOT / "sources" / "assets" / "bindings" / "python" / "CMakeLists.txt"

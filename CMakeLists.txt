@@ -130,6 +130,18 @@ if(HAKO_CORE_SHARED)
     endif()
 endif()
 
+# Relocatable install RPATH (Business Pack Foundation design 4.2: no absolute
+# paths baked into artifacts). Installed libraries and tools find each other
+# relative to their own location, so a stale system copy of libassets or
+# libconductor is not picked up when no library search path is set. The
+# Foundation's LD_LIBRARY_PATH / DYLD_LIBRARY_PATH still take precedence
+# (RUNPATH). Debian packaging passes CMAKE_SKIP_RPATH=ON and gets none.
+if(APPLE)
+    set(CMAKE_INSTALL_RPATH "@loader_path;@loader_path/../lib")
+elseif(UNIX)
+    set(CMAKE_INSTALL_RPATH "$ORIGIN;$ORIGIN/../lib")
+endif()
+
 add_subdirectory(sources/core)
 option(HAKO_CORE_PRO_BUILD_COMMAND "Build hakoniwa-core-pro command tools" ON)
 if(HAKO_CORE_PRO_BUILD_COMMAND)
