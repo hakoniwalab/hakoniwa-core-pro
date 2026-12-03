@@ -625,6 +625,10 @@ def _python_build_metadata(
     binding_mode: str,
 ) -> Dict[str, Any]:
     executable = _cmake_cache_value(build_dir, "Python_EXECUTABLE")
+    if executable == "unknown":
+        # FindPython may keep an automatically discovered interpreter out of
+        # the public cache. Use the interpreter recorded by our binding build.
+        executable = _cmake_cache_value(build_dir, "HAKO_PYTHON_RUNTIME_EXECUTABLE")
     if executable == "unknown" or not Path(executable).is_file():
         raise HakoError(
             f"configured Python executable was not found in {build_dir / 'CMakeCache.txt'}"
