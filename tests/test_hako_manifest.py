@@ -684,6 +684,45 @@ validation:
         self.assertEqual(HAKO._normalized_python_abi("", ".pyd"), "")
         self.assertEqual(HAKO._normalized_python_abi("", ".so"), "")
 
+    def test_python_build_metadata_reads_configured_interpreter_from_cache(self):
+        probe = {
+            "implementation": "CPython",
+            "executable": sys.executable,
+            "version": "3.12.10",
+            "major": 3,
+            "minor": 12,
+            "abi": "",
+            "extension_suffix": ".pyd",
+        }
+        completed = subprocess.CompletedProcess(
+            [sys.executable], 0, stdout=json.dumps(probe), stderr=""
+        )
+        for key, cache_type in (
+            ("Python_EXECUTABLE", "FILEPATH"),
+            ("HAKO_PYTHON_RUNTIME_EXECUTABLE", "INTERNAL"),
+        ):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as temporary:
+                build_dir = Path(temporary)
+                (build_dir / "CMakeCache.txt").write_text(
+                    f"{key}:{cache_type}={sys.executable}\n", encoding="utf-8"
+                )
+                with patch.object(HAKO.subprocess, "run", return_value=completed) as run:
+                    metadata = HAKO._python_build_metadata(build_dir, "abi3")
+                self.assertEqual(run.call_args.args[0][0], sys.executable)
+                self.assertEqual(metadata["abi"], "abi3")
+                self.assertEqual(metadata["executable"], sys.executable)
+
+    def test_python_build_metadata_rejects_missing_configured_interpreter(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            build_dir = Path(temporary)
+            (build_dir / "CMakeCache.txt").write_text("", encoding="utf-8")
+            with patch.object(HAKO.subprocess, "run") as run:
+                with self.assertRaisesRegex(
+                    HAKO.HakoError, "configured Python executable was not found"
+                ):
+                    HAKO._python_build_metadata(build_dir, "abi3")
+                run.assert_not_called()
+
     def test_python_build_metadata_uses_windows_extension_suffix_fallback(self):
         probe = {
             "implementation": "CPython",
