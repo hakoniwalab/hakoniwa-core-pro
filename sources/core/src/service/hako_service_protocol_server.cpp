@@ -1,5 +1,6 @@
 #include "hako_service_protocol_server.hpp"
 #include "hako_pro.hpp"
+#include "hako_service_packet_size.hpp"
 
 #include <cstring>
 
@@ -83,7 +84,8 @@ bool hako::service::HakoServiceServerProtocol::copy_user_buffer(const HakoCpp_Se
 {
     char* src = (char*)server_->get_temp_request_buffer();
     char* dst = (char*)request_user_buffer_.get();
-    int src_len = server_->get_request_pdu_size();
+    // The temp buffer holds only the bytes in use (#133): copy those.
+    const size_t src_len = hako::service::request_used_size(src, server_->get_request_pdu_size());
     memcpy(dst, src, src_len);
     request_header_ = header;
     request_generation_ = run_generation_;

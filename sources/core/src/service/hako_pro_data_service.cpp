@@ -1,5 +1,6 @@
 #include "hako_pro_data.hpp"
 #include "utils/hako_share/hako_master_lock.hpp"
+#include "hako_service_packet_size.hpp"
 #include <fstream>
 #include <iostream>
 using namespace hako::data;
@@ -293,7 +294,7 @@ int hako::data::pro::HakoProData::get_request(int asset_id, int service_id, int 
     }
     bool read_result = false;
     if (asset_id >= 0) {
-        read_result = master_data_->get_pdu_data()->read_pdu(asset_id, real_id, packet, packet_len);
+        read_result = master_data_->get_pdu_data()->read_pdu(asset_id, real_id, packet, packet_len, hako::service::request_used_size);
     }
     else {
         read_result = master_data_->get_pdu_data()->read_pdu_for_external(real_id, packet, packet_len);
@@ -336,7 +337,12 @@ int hako::data::pro::HakoProData::put_response(int asset_id, int service_id, int
         return -1;
     }
     bool write_result = false;
-    write_result = master_data_->get_pdu_data()->write_pdu(real_id, packet, packet_len);
+    // Write only the bytes in use (#133); a packet over the channel's size is still refused by write_pdu.
+    size_t write_len = packet_len;
+    if (packet_len <= master_data_->get_pdu_data()->pdu_size_nolock(real_id)) {
+        write_len = hako::service::response_used_size(packet, packet_len);
+    }
+    write_result = master_data_->get_pdu_data()->write_pdu(real_id, packet, write_len);
     if (write_result == false) {
         std::cerr << "ERROR: put_response() failed to write pdu" << std::endl;
         return -1;
@@ -503,7 +509,12 @@ int hako::data::pro::HakoProData::put_request(int asset_id, int service_id, int 
         return -1;
     }
     bool write_result = false;
-    write_result = master_data_->get_pdu_data()->write_pdu(real_id, packet, packet_len);
+    // Write only the bytes in use (#133); a packet over the channel's size is still refused by write_pdu.
+    size_t write_len = packet_len;
+    if (packet_len <= master_data_->get_pdu_data()->pdu_size_nolock(real_id)) {
+        write_len = hako::service::request_used_size(packet, packet_len);
+    }
+    write_result = master_data_->get_pdu_data()->write_pdu(real_id, packet, write_len);
     if (write_result == false) {
         std::cerr << "ERROR: put_request() failed to write pdu: real_id = " << real_id <<" packet_len = " << packet_len << std::endl;
         return -1;
@@ -548,7 +559,7 @@ int hako::data::pro::HakoProData::get_response(int asset_id, int service_id, int
     }
     bool read_result = false;
     if (asset_id >= 0) {
-        read_result = master_data_->get_pdu_data()->read_pdu(asset_id, real_id, packet, packet_len);
+        read_result = master_data_->get_pdu_data()->read_pdu(asset_id, real_id, packet, packet_len, hako::service::response_used_size);
     }
     else {
         read_result = master_data_->get_pdu_data()->read_pdu_for_external(real_id, packet, packet_len);

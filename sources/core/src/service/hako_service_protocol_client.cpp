@@ -1,5 +1,6 @@
 #include "hako_service_protocol_client.hpp"
 #include "hako_pro.hpp"
+#include "hako_service_packet_size.hpp"
 
 /*
  * HakoServiceClientProtocol
@@ -72,7 +73,8 @@ bool hako::service::HakoServiceClientProtocol::copy_user_buffer(const HakoCpp_Se
 {
     char* src = (char*)client_->get_temp_response_buffer();
     char* dst = (char*)response_user_buffer_.get();
-    int src_len = client_->get_response_pdu_size();
+    // The temp buffer holds only the bytes in use (#133): copy those.
+    const size_t src_len = hako::service::response_used_size(src, client_->get_response_pdu_size());
     memcpy(dst, src, src_len);
     response_header_ = header;
     return true;
