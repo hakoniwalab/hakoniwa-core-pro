@@ -684,10 +684,10 @@ curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/main/
 ```
 
 安定版タグとインストール先を指定する場合は以下のように実行します。
-v1.3.0からの更新内容と注意点は [v1.4.0アップグレードガイド](docs/upgrade-v1.4.0.md) を参照してください。
+v1.4.0・v1.4.1からの更新は [v1.4.2アップグレードガイド](docs/upgrade-v1.4.2.md)、v1.3.0以前からの更新は、あわせて [v1.4.0アップグレードガイド](docs/upgrade-v1.4.0.md) を参照してください。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/v1.4.0/install-hakoniwa.bash | bash -s -- --version v1.4.0 --prefix /usr/local/hakoniwa
+curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/v1.4.2/install-hakoniwa.bash | bash -s -- --version v1.4.2 --prefix /usr/local/hakoniwa
 ```
 
 アンインストールも同じ installer から実行できます。

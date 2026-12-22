@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <cstdlib>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #include "utils/hako_share/hako_sem_flock.hpp"
 #include "utils/hako_share/hako_shared_memory.hpp"
 #include "utils/hako_share/hako_shared_memory_factory.hpp"
+#include "utils/hako_share/impl/hako_utf8_path.hpp"
 
 namespace {
 
@@ -190,6 +192,36 @@ TEST_F(RuntimeRecoveryTest, RemovesAllKnownPatternsButPreservesUnrelatedFiles)
     EXPECT_TRUE(std::filesystem::exists(root_ / "operator-notes.txt"));
     ASSERT_FALSE(result.removed.empty());
     EXPECT_EQ(std::filesystem::path(result.removed.back()).filename(), "flock.bin");
+}
+
+TEST_F(RuntimeRecoveryTest, RecoversUnderNonAsciiRuntimePath)
+{
+    // "Hakoniwa test" in Japanese, as the UTF-8 bytes of the configuration.
+    const std::string name = "\xE7\xAE\xB1\xE5\xBA\xAD\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88";
+    std::filesystem::path directory;
+    ASSERT_TRUE(hako_utf8_to_path(root_.generic_string() + "/" + name, &directory));
+    std::filesystem::create_directories(directory);
+    std::ofstream(config_) << "{\"shm_type\":\"mmap\",\"core_mmap_path\":\""
+                           << root_.generic_string() << "/" << name << "\"}";
+    std::filesystem::path unrelated;
+    ASSERT_TRUE(hako_utf8_to_path(name + ".txt", &unrelated));
+    std::ofstream(directory / unrelated) << "keep";
+    std::ofstream(directory / "pro_init.lock") << "runtime";
+    create_unlocked_flock();
+    ASSERT_TRUE(std::filesystem::exists(directory / "flock.bin"));
+
+    const auto result = hako::command::recover_runtime_files();
+
+    ASSERT_TRUE(result.recovered) << result.reason;
+    ASSERT_EQ(result.removed.size(), 2U);
+    for (const auto& path : result.removed) {
+        EXPECT_NE(path.find(name), std::string::npos);
+        // hako-cmd prints the result as JSON, which rejects invalid UTF-8.
+        EXPECT_NO_THROW(nlohmann::json(path).dump());
+    }
+    EXPECT_FALSE(std::filesystem::exists(directory / "flock.bin"));
+    EXPECT_FALSE(std::filesystem::exists(directory / "pro_init.lock"));
+    EXPECT_TRUE(std::filesystem::exists(directory / unrelated));
 }
 
 TEST(RuntimeRecoveryRemovalTest, PreservesProgressWhenRemovalPartiallyFails)

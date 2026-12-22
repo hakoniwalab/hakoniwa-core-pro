@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -20,6 +21,7 @@
 #include "data/hako_master_data.hpp"
 #include "utils/hako_config_loader.hpp"
 #include "utils/hako_share/hako_shared_memory.hpp"
+#include "utils/hako_share/impl/hako_utf8_path.hpp"
 
 namespace {
 
@@ -94,7 +96,11 @@ hako::command::RuntimeProbeResult hako::command::probe_runtime()
                  << "/mmap-0x" << std::hex << HAKO_SHARED_MEMORY_ID_0 << ".bin";
     const std::string path = path_builder.str();
 
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    std::ifstream file;
+    std::filesystem::path native_path;
+    if (hako_utf8_to_path(path, &native_path)) {
+        file.open(native_path, std::ios::binary | std::ios::ate);
+    }
     if (!file.is_open()) {
         return make_result(
             RuntimeProbeStatus::MasterMemoryNotFound, path, 0,

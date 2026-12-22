@@ -99,3 +99,12 @@ add_test(
         ${_hako_lock_integration_binding_args}
 )
 set_tests_properties(HakoCommandLockIntegration PROPERTIES TIMEOUT 20)
+
+add_test(
+    NAME HakoCommandNonAsciiPath
+    COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../integration/hako_cmd_non_ascii_path.py
+        --hako-cmd $<TARGET_FILE:hako-cmd>
+        --holder $<TARGET_FILE:hako-command-lock-holder>
+)
+set_tests_properties(HakoCommandNonAsciiPath PROPERTIES TIMEOUT 20)
