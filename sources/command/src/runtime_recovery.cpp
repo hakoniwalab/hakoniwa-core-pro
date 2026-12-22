@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <regex>
+#include <type_traits>
 #include <vector>
 
 #include "config/hako_config.hpp"
@@ -16,6 +17,7 @@
 #include "utils/hako_config_loader.hpp"
 #include "utils/hako_share/hako_master_lock.hpp"
 #include "utils/hako_share/hako_shared_memory.hpp"
+#include "utils/hako_share/impl/hako_utf8_path.hpp"
 
 namespace {
 
@@ -25,6 +27,44 @@ using hako::command::RuntimeRecoveryResult;
 RuntimeRecoveryResult refusal(const std::string& reason)
 {
     return {false, "REFUSED", reason, {}, {}, {}};
+}
+
+/* Results are printed as JSON, which must be UTF-8. path::string() and
+ * error_code::message() use the ANSI code page on Windows. */
+std::string utf8_string(const std::filesystem::path& path)
+{
+    const auto utf8 = path.u8string();
+    return std::string(utf8.begin(), utf8.end());
+}
+
+bool is_ascii(const std::string& text)
+{
+    return std::all_of(text.begin(), text.end(), [](char c) {
+        return static_cast<unsigned char>(c) <= 0x7F;
+    });
+}
+
+std::string error_text(const std::error_code& error)
+{
+    const std::string message = error.message();
+    return is_ascii(message)
+        ? message : "system error " + std::to_string(error.value());
+}
+
+/* Runtime file names are ASCII, so any other file is not one of them. */
+bool ascii_file_name(const std::filesystem::path& path, std::string *name)
+{
+    name->clear();
+    const std::filesystem::path file_name = path.filename();
+    for (const auto unit : file_name.native()) {
+        const auto code = static_cast<std::make_unsigned_t<
+            std::filesystem::path::value_type>>(unit);
+        if (code > 0x7F) {
+            return false;
+        }
+        name->push_back(static_cast<char>(code));
+    }
+    return true;
 }
 
 bool read_runtime_pids(
@@ -106,7 +146,7 @@ hako::command::detail::remove_known_runtime_files(
             if (left_flock != right_flock) {
                 return !left_flock;
             }
-            return left.filename().string() < right.filename().string();
+            return left.filename() < right.filename();
         });
     RuntimeRecoveryResult result{
         true, "RECOVERED", "runtime files removed", {}, {}, {}};
@@ -118,15 +158,15 @@ hako::command::detail::remove_known_runtime_files(
             result.status = "PARTIAL";
             result.reason = "failed to remove one or more runtime files";
             for (size_t remaining = index; remaining < ordered.size(); ++remaining) {
-                result.remaining.push_back(ordered[remaining].string());
+                result.remaining.push_back(utf8_string(ordered[remaining]));
             }
             result.failures.push_back({
-                path.string(),
-                error ? error.message() : "remove operation returned false",
+                utf8_string(path),
+                error ? error_text(error) : "remove operation returned false",
             });
             return result;
         }
-        result.removed.push_back(path.string());
+        result.removed.push_back(utf8_string(path));
     }
     return result;
 }
@@ -148,8 +188,11 @@ hako::command::RuntimeRecoveryResult hako::command::detail::recover_runtime_file
         !config.param["core_mmap_path"].is_string()) {
         return refusal("recovery requires a valid mmap core_mmap_path");
     }
-    const std::filesystem::path root =
-        config.param["core_mmap_path"].get<std::string>();
+    std::filesystem::path root;
+    if (!hako_utf8_to_path(
+            config.param["core_mmap_path"].get<std::string>(), &root)) {
+        return refusal("core_mmap_path is not a valid path");
+    }
     std::error_code root_error;
     if (std::filesystem::is_symlink(root, root_error) || root_error ||
         !std::filesystem::exists(root, root_error) || root_error ||
@@ -164,8 +207,9 @@ hako::command::RuntimeRecoveryResult hako::command::detail::recover_runtime_file
     std::vector<std::filesystem::path> known_files;
     std::error_code directory_error;
     for (const auto& entry : std::filesystem::directory_iterator(root, directory_error)) {
-        const std::string name = entry.path().filename().string();
-        if (std::regex_match(name, mmap_name) || lock_names.count(name) != 0) {
+        std::string name;
+        if (ascii_file_name(entry.path(), &name) &&
+            (std::regex_match(name, mmap_name) || lock_names.count(name) != 0)) {
             known_files.push_back(entry.path());
         }
     }
@@ -177,7 +221,7 @@ hako::command::RuntimeRecoveryResult hako::command::detail::recover_runtime_file
         std::error_code error;
         if (std::filesystem::is_symlink(path, error) || error ||
             !std::filesystem::is_regular_file(path, error) || error) {
-            return refusal("known runtime path is not a regular file: " + path.string());
+            return refusal("known runtime path is not a regular file: " + utf8_string(path));
         }
     }
 

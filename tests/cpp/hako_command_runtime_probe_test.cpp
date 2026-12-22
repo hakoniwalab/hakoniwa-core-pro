@@ -22,6 +22,7 @@
 #include "data/hako_master_data.hpp"
 #include "runtime_probe.hpp"
 #include "utils/hako_share/hako_shared_memory.hpp"
+#include "utils/hako_share/impl/hako_utf8_path.hpp"
 
 namespace {
 
@@ -127,6 +128,23 @@ TEST_F(RuntimeProbeTest, AcceptsCompatibleMemoryOwnedByLiveMasterPid)
 TEST_F(RuntimeProbeTest, AcceptsCompatibleLargerCapacityMemory)
 {
     write_master(current_pid(), HAKO_SHM_MAGIC, 4096);
+    auto result = hako::command::probe_runtime();
+    EXPECT_EQ(result.status, hako::command::RuntimeProbeStatus::Running);
+    EXPECT_EQ(result.master_pid, current_pid());
+}
+
+TEST_F(RuntimeProbeTest, FindsMasterMemoryUnderNonAsciiPath)
+{
+    // "Hakoniwa test" in Japanese, as the UTF-8 bytes of the configuration.
+    const std::string path = directory_.generic_string() + "/" +
+        "\xE7\xAE\xB1\xE5\xBA\xAD\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88";
+    std::filesystem::path directory;
+    ASSERT_TRUE(hako_utf8_to_path(path, &directory));
+    std::filesystem::create_directories(directory);
+    std::ofstream(config_path_) << "{\"shm_type\":\"mmap\",\"core_mmap_path\":\""
+                                << path << "\"}";
+    master_path_ = directory / "mmap-0xff.bin";
+    write_master(current_pid());
     auto result = hako::command::probe_runtime();
     EXPECT_EQ(result.status, hako::command::RuntimeProbeStatus::Running);
     EXPECT_EQ(result.master_pid, current_pid());

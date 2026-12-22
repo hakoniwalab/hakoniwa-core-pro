@@ -1,4 +1,5 @@
 #include "dump_meta.hpp"
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -6,6 +7,7 @@
 #include <stdexcept>
 #include <nlohmann/json.hpp>
 #include "utils/hako_config_loader.hpp"
+#include "utils/hako_share/impl/hako_utf8_path.hpp"
 
 using json = nlohmann::ordered_json;
 void hako::command::HakoMetaDumper::parse() 
@@ -24,11 +26,16 @@ void hako::command::HakoMetaDumper::parse()
     std::string core_mmap_path = config.param["core_mmap_path"];
     size_t total_size = sizeof(hako::data::HakoMasterDataType) + sizeof(hako::utils::SharedMemoryMetaDataType);
     
-    char buf[4096];
-    snprintf(buf, sizeof(buf), "%s/mmap-0x%x.bin", core_mmap_path.c_str(), HAKO_SHARED_MEMORY_ID_0);
-    std::string filepath(buf);
+    std::ostringstream path_builder;
+    path_builder << core_mmap_path << "/mmap-0x" << std::hex
+                 << HAKO_SHARED_MEMORY_ID_0 << ".bin";
+    const std::string filepath = path_builder.str();
 
-    std::ifstream file(filepath, std::ios::binary | std::ios::ate);
+    std::ifstream file;
+    std::filesystem::path native_path;
+    if (hako_utf8_to_path(filepath, &native_path)) {
+        file.open(native_path, std::ios::binary | std::ios::ate);
+    }
     if (!file.is_open()) {
         throw std::runtime_error("Failed to open file: " + filepath);
     }
