@@ -70,7 +70,7 @@ mmap調査にも利用するため、このmaster PID生存確認の対象外で
 
 ### 異常検出と明示的な復旧
 
-`hako-cmd` 1.1.0では、master lockのowner PID・process start token・状態を
+`hako-cmd` では、master lockのowner PID・process start token・状態を
 論理lockを取得せずに検査できます。通常の検査はOS file lockを一度だけ試し、
 待ちません。
 
@@ -683,12 +683,11 @@ HAKO_INSTALL_PREFIX=/path/to/install \
 curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/main/install-hakoniwa.bash | bash
 ```
 
-公開済みの安定版タグとインストール先を指定する場合は以下のように実行します。
-リポジトリの開発中コード版は`1.4.0`ですが、`v1.4.0`タグはまだ公開されて
-いないため、ここでは実在する最新リリース`v1.3.0`を指定しています。
+安定版タグとインストール先を指定する場合は以下のように実行します。
+v1.3.0からの更新内容と注意点は [v1.4.0アップグレードガイド](docs/upgrade-v1.4.0.md) を参照してください。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/main/install-hakoniwa.bash | bash -s -- --version v1.3.0 --prefix /usr/local/hakoniwa
+curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/v1.4.0/install-hakoniwa.bash | bash -s -- --version v1.4.0 --prefix /usr/local/hakoniwa
 ```
 
 アンインストールも同じ installer から実行できます。
