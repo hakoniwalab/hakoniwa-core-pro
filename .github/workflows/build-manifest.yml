@@ -15,6 +15,9 @@ jobs:
           - tests/fixtures/alternate-build.yaml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      MAKEFLAGS: "-j4"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
 
     steps:
       - uses: actions/checkout@v4
@@ -30,14 +33,34 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtest-dev
+          sudo apt-get install -y libgtest-dev ccache
 
       - name: Install GTest (macOS)
         if: runner.os == 'macOS'
         shell: bash
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: brew install googletest
+        run: brew install googletest ccache
+
+      - name: Restore compiler cache
+        if: runner.os != 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.config }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.config }}-
+
+      - name: Enable ccache for CMake
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=256M" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+          CCACHE_DIR="$RUNNER_TEMP/ccache" ccache --zero-stats
 
       - name: Configure POSIX Python
         if: runner.os != 'Windows'
@@ -47,11 +70,32 @@ jobs:
           python_executable="$(python -c 'import sys; print(sys.executable)')"
           echo "BUILD_C_FLAGS=-DPython_ROOT_DIR=${python_root} -DPython_EXECUTABLE=${python_executable}" >> "$GITHUB_ENV"
 
+      - name: Prepare the vcpkg binary cache
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP "vcpkg-cache"
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$cache" >> $env:GITHUB_ENV
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          "RUNNER_IMAGE_VERSION=$env:ImageVersion" >> $env:GITHUB_ENV
+
+      # vcpkg install still checks package ABIs and builds any missing ports.
+      - name: Restore vcpkg binaries
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-x64-windows-v1-gtest-${{ env.RUNNER_IMAGE_VERSION }}
+          restore-keys: |
+            vcpkg-x64-windows-v1-gtest-
+
       - name: Install GTest and configure Windows dependencies
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install gtest:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $pythonRoot = python -c "import sys; print(sys.prefix)"
           $pythonExecutable = python -c "import sys; print(sys.executable)"
           $toolchain = "$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake"
@@ -68,6 +112,16 @@ jobs:
         if: runner.os != 'Windows'
         run: python tools/hako.py build --config "${{ matrix.config }}"
 
+      - name: Limit parallel MSBuild compiler processes across projects
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $limit = [Math]::Min(4, [Environment]::ProcessorCount)
+          "UseMultiToolTask=true" >> $env:GITHUB_ENV
+          "EnforceProcessCountAcrossBuilds=true" >> $env:GITHUB_ENV
+          "CL_MPCount=$limit" >> $env:GITHUB_ENV
+          "MultiProcMaxCount=$limit" >> $env:GITHUB_ENV
+
       - name: Build with manifest (Windows)
         if: runner.os == 'Windows'
         run: python tools/hako.py build --config "${{ matrix.config }}"
@@ -79,3 +133,8 @@ jobs:
       - name: Run native tests (Windows)
         if: runner.os == 'Windows'
         run: ctest --test-dir build-win -C Release --output-on-failure
+
+      - name: Show compiler cache statistics
+        if: always() && env.CCACHE_DIR != ''
+        shell: bash
+        run: ccache --show-stats
