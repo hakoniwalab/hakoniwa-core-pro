@@ -39,7 +39,7 @@ Options:
 
 Examples:
   curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/main/install-hakoniwa.bash | bash
-  curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/v1.4.0/install-hakoniwa.bash | bash -s -- --version v1.4.0
+  curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/v1.4.2/install-hakoniwa.bash | bash -s -- --version v1.4.2
   curl -fsSL https://raw.githubusercontent.com/hakoniwalab/hakoniwa-core-pro/main/install-hakoniwa.bash | bash -s -- uninstall
 USAGE
 }
