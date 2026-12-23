@@ -279,6 +279,14 @@ resume 後の最初の通知で 1 回だけイベントが上がります。
     - `asset_current_time()`
     - `min_asset_time()`
 
+### シミュレーション状態取得API
+
+- `hako_asset_simulation_state()`
+    - **説明:** 現在のシミュレーション状態（`HAKO_ASSET_SIM_STATE_*`）を返します。アセットの登録前や取得に失敗したときは負の値を返します。
+- **Python binding**
+    - `simulation_state()`
+    - 状態は `hakopy.HAKO_ASSET_SIM_STATE_RUNNING` などの定数と比較できます。アセットの登録前は `-1` を返し、箱庭の実行時エラーのときは他のAPIと同じく `RuntimeError` を送出します。
+
 ### Python測定ライブラリ
 
 `hakoniwa_measurement`は、箱庭アセットへ組み込める1 run単位の測定部品を提供します。
