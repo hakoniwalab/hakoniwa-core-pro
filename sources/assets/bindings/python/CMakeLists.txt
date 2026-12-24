@@ -172,8 +172,8 @@ set_target_properties(hako_asset_python PROPERTIES
     OUTPUT_NAME "hakopy"
 )
 
-# Legacy mode keeps the historical untagged extension filename. abi3 and
-# SOABI modes leave the suffix selected by Python_add_library(... WITH_SOABI).
+# Legacy mode keeps the historical untagged extension filename. SOABI mode
+# leaves the suffix selected by Python_add_library(... WITH_SOABI).
 # - Windows: .pyd
 # - macOS: .so
 # - Linux: .so (デフォルト)
@@ -183,6 +183,13 @@ if(HAKO_PYTHON_BINDING_MODE STREQUAL "legacy")
     elseif(APPLE)
         set_target_properties(hako_asset_python PROPERTIES SUFFIX ".so")
     endif()
+elseif(HAKO_PYTHON_BINDING_MODE STREQUAL "abi3" AND NOT WIN32)
+    # FindPython takes the first ".abi*" suffix of the building interpreter.
+    # Up to Python 3.14 that is ".abi3.so"; 3.15 lists a platform-tagged one
+    # first (".abi3-darwin.so"), which 3.12-3.14 cannot import. One extension
+    # serves 3.12 and later, so keep the name all of them accept (and that
+    # tools/hako.py records).
+    set_target_properties(hako_asset_python PROPERTIES SUFFIX ".abi3.so")
 endif()
 
 # ライブラリをインストールする設定

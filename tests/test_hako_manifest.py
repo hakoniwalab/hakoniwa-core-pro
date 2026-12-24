@@ -524,6 +524,13 @@ validation:
         self.assertIn("Development.SABIModule", cmake)
         self.assertIn("MODULE USE_SABI 3.12 WITH_SOABI", cmake)
         self.assertIn("Python::SABIModule", cmake)
+        # Python 3.15 lists ".abi3-<platform>.so" before ".abi3.so"; the name
+        # must stay the one hako.py records, whichever Python builds it.
+        self.assertRegex(
+            cmake,
+            r'STREQUAL "abi3" AND NOT WIN32\)(?:\s*#[^\n]*\n)*\s*'
+            r'set_target_properties\(hako_asset_python PROPERTIES SUFFIX "\.abi3\.so"\)',
+        )
 
     def test_build_propagates_callback_assets_opt_in_to_native_driver(self):
         base_config = HAKO.resolve_config(
