@@ -26,6 +26,7 @@ class RetryMacTest(unittest.TestCase):
         self.main_sha = "abc"
         self.latest = [self.run_data.copy()]
         self.head = dict(repo=dict(id=9), ref="ci/a+b", sha="abc")
+        self.pulls = [dict(number=5, base=dict(ref="main"), head=self.head)]
         self.jobs = [dict(id=84, name="Mac", status="completed", conclusion="cancelled", labels=["macos-15"],
                           steps=[], runner_id=0, runner_name="", check_run_url=f"{CHECKS}/901")]
         self.prior = self.jobs.copy()
@@ -63,8 +64,8 @@ class RetryMacTest(unittest.TestCase):
         else:
             self.assertEqual(path.split("?")[0], f"{ROOT}/pulls")
             self.assertEqual(parse_qs(urlparse(path).query),
-                             dict(state=["open"], base=["main"], head=["fork:ci/a+b"]))
-            rows = [dict(head=self.head)]
+                             dict(state=["open"], head=["fork:ci/a+b"]))
+            rows = self.pulls
         return "\n".join(map(json.dumps, rows))
 
     def inspect(self, **options):
@@ -119,6 +120,20 @@ class RetryMacTest(unittest.TestCase):
             dict(self.run_data, id=15, head_repository=dict(id=99)),
             dict(self.run_data, id=14, head_branch="other"),
         ]
+        self.inspect()
+        self.post.assert_called_once()
+
+    def test_same_head_with_different_base_needs_the_matching_pr(self):
+        main = dict(number=5, base=dict(ref="main"))
+        other = dict(number=8, base=dict(ref="release"))
+        self.pulls.append(dict(other, head=self.head))
+        self.latest[0]["pull_requests"] = [main]
+        self.latest.insert(0, dict(self.run_data, id=23, pull_requests=[other]))
+        for links in ([], [other], [dict(main, number=9)], [main, other]):
+            with mock.patch.dict(self.run_data, pull_requests=links):
+                self.inspect()
+                self.post.assert_not_called()
+        self.run_data["pull_requests"] = [main]
         self.inspect()
         self.post.assert_called_once()
 

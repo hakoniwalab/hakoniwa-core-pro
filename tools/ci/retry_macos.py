@@ -41,20 +41,37 @@ def unassigned_mac(root, job):
     return {("failure", NO_RUNNER), ("notice", CAPACITY)} <= messages
 
 
-def open_pr(root, run):
-    # Fork runs can have an empty pull_requests array. Match the exact source
-    # repository and branch as well as the SHA against open PRs targeting main.
+def latest_pr_run(root, run, path):
+    # Fork runs often lack pull_requests. Look across all bases so a
+    # second PR from the exact same source cannot masquerade as main.
     repo = run["head_repository"]
     if not repo:
-        return False
-    query = urlencode({"state": "open", "base": "main",
-                       "head": f'{repo["owner"]["login"]}:{run["head_branch"]}'})
-    pulls = pages(f"{root}/pulls?{query}")
-    return any(
-        (p["head"]["repo"] or {}).get("id") == repo["id"]
+        return None
+    query = urlencode({"state": "open", "head": f'{repo["owner"]["login"]}:{run["head_branch"]}'})
+    pulls = [
+        p for p in pages(f"{root}/pulls?{query}")
+        if (p["head"]["repo"] or {}).get("id") == repo["id"]
         and p["head"]["ref"] == run["head_branch"] and p["head"]["sha"] == run["head_sha"]
-        for p in pulls
-    )
+    ]
+    main = [p["number"] for p in pulls if p["base"]["ref"] == "main"]
+    if len(main) != 1:
+        return None
+
+    def matches(candidate):
+        if (candidate["head_branch"] != run["head_branch"]
+                or (candidate["head_repository"] or {}).get("id") != repo["id"]):
+            return False
+        links = candidate.get("pull_requests") or []
+        if not links:
+            return len(pulls) == 1
+        return (len(links) == 1 and links[0]["number"] == main[0]
+                and links[0]["base"]["ref"] == "main")
+
+    if not matches(run):
+        return None
+    query = urlencode({"event": "pull_request", "head_sha": run["head_sha"], "per_page": 100})
+    runs = pages(f"{path}?{query}", "workflow_runs")
+    return next((candidate for candidate in runs if matches(candidate)), None)
 
 
 def latest_main_run(root, path):
@@ -83,13 +100,7 @@ def still_current(root, run):
             return False
         latest = latest_main_run(root, path)
     else:
-        if not open_pr(root, run):
-            return False
-        # Forks and different branches can share a head SHA.
-        query = urlencode({"event": "pull_request", "head_sha": run["head_sha"], "per_page": 100})
-        runs = pages(f"{path}?{query}", "workflow_runs")
-        latest = next((r for r in runs if r["head_branch"] == run["head_branch"]
-                       and (r["head_repository"] or {}).get("id") == run["head_repository"]["id"]), None)
+        latest = latest_pr_run(root, run, path)
     return bool(latest) and all(latest[key] == run[key] for key in (
         "id", "run_attempt", "status", "conclusion", "head_sha", "head_branch",
     ))
