@@ -57,6 +57,23 @@ def open_pr(root, run):
     )
 
 
+def latest_main_run(root, path):
+    # A fork PR can also have head_branch=main. Only push and dispatch
+    # runs from this repository share the main ref's concurrency group.
+    page = 1
+    while True:
+        url = f"{path}?branch=main&per_page=100&page={page}"
+        runs = json.loads(subprocess.check_output(["gh", "api", url], text=True))["workflow_runs"]
+        for candidate in runs:
+            repo = (candidate["head_repository"] or {}).get("full_name")
+            if (candidate["event"] in ("push", "workflow_dispatch")
+                    and candidate["head_branch"] == "main" and root == f"repos/{repo}"):
+                return candidate
+        if len(runs) < 100:
+            return None
+        page += 1
+
+
 def still_current(root, run):
     path = f'{root}/actions/workflows/{run["workflow_id"]}/runs'
     if run["event"] == "push":
@@ -64,10 +81,7 @@ def still_current(root, run):
         ref = json.loads(subprocess.check_output(["gh", "api", f"{root}/git/ref/heads/main"], text=True))
         if ref["object"]["sha"] != run["head_sha"]:
             return False
-        # A newer manual run on main can share the push concurrency group.
-        url = f"{path}?branch=main&per_page=1"
-        runs = json.loads(subprocess.check_output(["gh", "api", url], text=True))["workflow_runs"]
-        latest = runs[0] if runs else None
+        latest = latest_main_run(root, path)
     else:
         if not open_pr(root, run):
             return False

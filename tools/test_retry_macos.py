@@ -48,8 +48,9 @@ class RetryMacTest(unittest.TestCase):
         if args[2] != "--paginate":
             if args[2] == f"{ROOT}/git/ref/heads/main":
                 return json.dumps({"object": {"sha": self.main_sha}})
-            self.assertEqual(args[2], f"{ROOT}/actions/workflows/42/runs?branch=main&per_page=1")
-            return json.dumps(dict(workflow_runs=self.latest))
+            page = int(parse_qs(urlparse(args[2]).query)["page"][0])
+            self.assertEqual(args[2], f"{ROOT}/actions/workflows/42/runs?branch=main&per_page=100&page={page}")
+            return json.dumps(dict(workflow_runs=self.latest[(page - 1) * 100:page * 100]))
         path = args[3]
         if path == f"{RUN}/attempts/{self.run_data['run_attempt']}/jobs?per_page=100":
             rows = self.jobs
@@ -89,6 +90,20 @@ class RetryMacTest(unittest.TestCase):
                 self.inspect()
                 self.post.assert_not_called()
         self.main_sha = "newer"
+        self.inspect()
+        self.post.assert_not_called()
+
+    def test_main_push_skips_unrelated_runs_across_pages(self):
+        self.main_push()
+        self.latest[:0] = [dict(self.run_data, id=15, event="pull_request",
+                                head_repository={"full_name": "fork/project"})] * 100 + [
+            dict(self.run_data, id=14, event="pull_request"),
+            dict(self.run_data, id=13, head_repository={"full_name": "other/project"}),
+        ]
+        self.inspect()
+        self.post.assert_called_once()
+        self.post.reset_mock()
+        self.latest.pop()
         self.inspect()
         self.post.assert_not_called()
 
