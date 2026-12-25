@@ -100,6 +100,18 @@ add_test(
 )
 set_tests_properties(HakoCommandLockIntegration PROPERTIES TIMEOUT 20)
 
+if(TARGET hako_asset_python)
+    add_test(
+        NAME HakopySimulationState
+        COMMAND ${HAKO_PYTHON_RUNTIME_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/../integration/hakopy_simulation_state.py
+            --hakopy-dir $<TARGET_FILE_DIR:hako_asset_python>
+            --native-library-dir $<TARGET_FILE_DIR:assets>
+            --hako-cmd $<TARGET_FILE:hako-cmd>
+    )
+    set_tests_properties(HakopySimulationState PROPERTIES TIMEOUT 30)
+endif()
+
 add_test(
     NAME HakoCommandNonAsciiPath
     COMMAND ${Python3_EXECUTABLE}

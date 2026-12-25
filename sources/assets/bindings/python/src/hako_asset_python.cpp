@@ -263,6 +263,12 @@ static PyObject* py_hako_asset_simulation_time(PyObject*, PyObject*) {
 
     return PyLong_FromLongLong(sim_time);
 }
+static PyObject* py_hako_asset_simulation_state(PyObject*, PyObject*) {
+    int state = hako_asset_simulation_state();
+    HAKO_PY_RAISE_IF_RUNTIME_ERROR();
+
+    return PyLong_FromLong(state);
+}
 static PyObject* py_hako_asset_current_time(PyObject*, PyObject*) {
     hako_time_t current_time = hako_asset_current_time();
     HAKO_PY_RAISE_IF_RUNTIME_ERROR();
@@ -1060,6 +1066,7 @@ static PyMethodDef hako_asset_python_methods[] = {
     {"pdu_create", py_hako_asset_pdu_create, METH_VARARGS, "Create PDU data for the specified robot name and channel ID."},
     {"start", py_hako_asset_start, METH_VARARGS, "Start the asset."},
     {"simulation_time", py_hako_asset_simulation_time, METH_NOARGS, "Get the current simulation time."},
+    {"simulation_state", py_hako_asset_simulation_state, METH_NOARGS, "Get the current simulation state (HAKO_ASSET_SIM_STATE_*), or -1 before the asset is registered."},
     {"asset_current_time", py_hako_asset_current_time, METH_NOARGS, "Get the current asset time."},
     {"min_asset_time", py_hako_asset_min_asset_time, METH_NOARGS, "Get the minimum simulation time reported by registered assets."},
     {"usleep", py_hako_asset_usleep, METH_VARARGS, "Sleep for the specified time in microseconds."},
@@ -1143,6 +1150,14 @@ PyMODINIT_FUNC PyInit_hakopy(void)
 
     PyModule_AddIntConstant(m, "HAKO_ASSET_MODEL_PLANT", HAKO_ASSET_MODEL_PLANT);
     PyModule_AddIntConstant(m, "HAKO_ASSET_MODEL_CONTROLLER", HAKO_ASSET_MODEL_CONTROLLER);
+
+    PyModule_AddIntConstant(m, "HAKO_ASSET_SIM_STATE_STOPPED", HAKO_ASSET_SIM_STATE_STOPPED);
+    PyModule_AddIntConstant(m, "HAKO_ASSET_SIM_STATE_RUNNABLE", HAKO_ASSET_SIM_STATE_RUNNABLE);
+    PyModule_AddIntConstant(m, "HAKO_ASSET_SIM_STATE_RUNNING", HAKO_ASSET_SIM_STATE_RUNNING);
+    PyModule_AddIntConstant(m, "HAKO_ASSET_SIM_STATE_STOPPING", HAKO_ASSET_SIM_STATE_STOPPING);
+    PyModule_AddIntConstant(m, "HAKO_ASSET_SIM_STATE_RESETTING", HAKO_ASSET_SIM_STATE_RESETTING);
+    PyModule_AddIntConstant(m, "HAKO_ASSET_SIM_STATE_ERROR", HAKO_ASSET_SIM_STATE_ERROR);
+    PyModule_AddIntConstant(m, "HAKO_ASSET_SIM_STATE_TERMINATED", HAKO_ASSET_SIM_STATE_TERMINATED);
 
     PyModule_AddIntConstant(m, "HAKO_SERVICE_SERVER_API_EVENT_NONE", HAKO_SERVICE_SERVER_API_EVENT_NONE);
     PyModule_AddIntConstant(m, "HAKO_SERVICE_SERVER_API_EVENT_REQUEST_IN", HAKO_SERVICE_SERVER_API_REQUEST_IN);
