@@ -58,24 +58,45 @@ def open_pr(root, run):
 
 
 def still_current(root, run):
+    path = f'{root}/actions/workflows/{run["workflow_id"]}/runs'
     if run["event"] == "push":
         # A newer commit may have skipped this workflow due to path filters.
         ref = json.loads(subprocess.check_output(["gh", "api", f"{root}/git/ref/heads/main"], text=True))
         if ref["object"]["sha"] != run["head_sha"]:
             return False
-        query = {"event": "push", "branch": "main"}
+        # A newer manual run on main can share the push concurrency group.
+        url = f"{path}?branch=main&per_page=1"
+        runs = json.loads(subprocess.check_output(["gh", "api", url], text=True))["workflow_runs"]
+        latest = runs[0] if runs else None
     else:
         if not open_pr(root, run):
             return False
-        query = {"event": "pull_request", "head_sha": run["head_sha"]}
-    # Other workflows on the same commit finish independently. Check this
-    # workflow last, including the attempt in case someone already retried it.
-    params = urlencode({**query, "per_page": 1})
-    path = f'{root}/actions/workflows/{run["workflow_id"]}/runs?{params}'
-    latest = json.loads(subprocess.check_output(["gh", "api", path], text=True))["workflow_runs"]
-    return bool(latest) and all(latest[0][key] == run[key] for key in (
+        # Forks and different branches can share a head SHA.
+        query = urlencode({"event": "pull_request", "head_sha": run["head_sha"], "per_page": 100})
+        runs = pages(f"{path}?{query}", "workflow_runs")
+        latest = next((r for r in runs if r["head_branch"] == run["head_branch"]
+                       and (r["head_repository"] or {}).get("id") == run["head_repository"]["id"]), None)
+    return bool(latest) and all(latest[key] == run[key] for key in (
         "id", "run_attempt", "status", "conclusion", "head_sha", "head_branch",
     ))
+
+
+def covers_prior_failures(api, attempt, jobs):
+    # A partial manual rerun can omit a failure that rerun-failed-jobs
+    # would pick up. Require a current result for each such job name,
+    # including all siblings when the matrix uses duplicate display names.
+    if attempt == 1:
+        return True
+    current = Counter(j["name"] for j in jobs)
+    for earlier in range(1, attempt):
+        prior = pages(f"{api}/attempts/{earlier}/jobs?per_page=100", "jobs")
+        counts = Counter(j["name"] for j in prior)
+        if not prior or any(
+            j["conclusion"] not in ("success", "skipped") and current[j["name"]] < counts[j["name"]]
+            for j in prior
+        ):
+            return False
+    return True
 
 
 def summarize(root, run, *, dry_run=False):
@@ -112,6 +133,8 @@ def summarize(root, run, *, dry_run=False):
     failed = [j for j in jobs if j["conclusion"] not in ("success", "skipped")]
     if not failed or not all(unassigned_mac(root, j) for j in failed):
         return "Could not attribute every failure to macOS capacity. No retry."
+    if not covers_prior_failures(api, attempt, jobs):
+        return "An earlier failure is missing from this attempt. No retry."
     if not still_current(root, run):
         return "PR closed, head changed or run superseded. No retry."
     if dry_run:

@@ -26,8 +26,9 @@ class RetryMacTest(unittest.TestCase):
         self.main_sha = "abc"
         self.latest = [self.run_data.copy()]
         self.head = dict(repo=dict(id=9), ref="ci/a+b", sha="abc")
-        self.jobs = [dict(id=84, status="completed", conclusion="cancelled", labels=["macos-15"],
+        self.jobs = [dict(id=84, name="Mac", status="completed", conclusion="cancelled", labels=["macos-15"],
                           steps=[], runner_id=0, runner_name="", check_run_url=f"{CHECKS}/901")]
+        self.prior = self.jobs.copy()
         self.annotations = [
             dict(path=".github", annotation_level="failure", message=retry.NO_RUNNER),
             dict(path=".github", annotation_level="notice", message=retry.CAPACITY),
@@ -47,12 +48,15 @@ class RetryMacTest(unittest.TestCase):
         if args[2] != "--paginate":
             if args[2] == f"{ROOT}/git/ref/heads/main":
                 return json.dumps({"object": {"sha": self.main_sha}})
-            query = "event=push&branch=main" if self.run_data["event"] == "push" else "event=pull_request&head_sha=abc"
-            self.assertEqual(args[2], f"{ROOT}/actions/workflows/42/runs?{query}&per_page=1")
+            self.assertEqual(args[2], f"{ROOT}/actions/workflows/42/runs?branch=main&per_page=1")
             return json.dumps(dict(workflow_runs=self.latest))
         path = args[3]
         if path == f"{RUN}/attempts/{self.run_data['run_attempt']}/jobs?per_page=100":
             rows = self.jobs
+        elif path == f"{RUN}/attempts/1/jobs?per_page=100":
+            rows = self.prior
+        elif path == f"{ROOT}/actions/workflows/42/runs?event=pull_request&head_sha=abc&per_page=100":
+            rows = self.latest
         elif path in (f"{CHECKS}/901/annotations?per_page=100", f"{CHECKS}/902/annotations?per_page=100"):
             rows = self.annotations
         else:
@@ -88,6 +92,30 @@ class RetryMacTest(unittest.TestCase):
         self.inspect()
         self.post.assert_not_called()
 
+    def test_newer_manual_main_run_blocks_push_retry(self):
+        self.main_push()
+        self.latest.insert(0, dict(self.run_data, id=13, event="workflow_dispatch", status="in_progress"))
+        self.inspect()
+        self.post.assert_not_called()
+
+    def test_same_sha_on_other_branches_or_forks_is_independent(self):
+        self.latest[:0] = [
+            dict(self.run_data, id=16, head_repository=None),
+            dict(self.run_data, id=15, head_repository=dict(id=99)),
+            dict(self.run_data, id=14, head_branch="other"),
+        ]
+        self.inspect()
+        self.post.assert_called_once()
+
+    def test_partial_rerun_cannot_hide_an_earlier_failure(self):
+        self.run_data["run_attempt"] = self.latest[0]["run_attempt"] = 2
+        self.prior.append(dict(name="Windows", conclusion="failure"))
+        self.assertIn("earlier", self.inspect())
+        self.post.assert_not_called()
+        self.jobs.append(dict(name="Windows", conclusion="success"))
+        self.inspect()
+        self.post.assert_called_once()
+
     def test_out_of_scope_push(self):
         self.main_push()
         for change in (dict(head_branch="feature"), dict(head_repository=None),
@@ -104,7 +132,7 @@ class RetryMacTest(unittest.TestCase):
 
     def test_retries_only_failed_jobs_in_one_request(self):
         self.jobs += [dict(self.jobs[0], id=85, labels=["macos-latest"], check_run_url=f"{CHECKS}/902"),
-                      dict(conclusion="success"), dict(conclusion="skipped")]
+                      dict(name="Linux", conclusion="success"), dict(name="Other", conclusion="skipped")]
         for attempt in (1, 2):
             self.run_data["run_attempt"] = self.latest[0]["run_attempt"] = attempt
             self.assertIn("2 cancelled, 1 skipped, 1 success", self.inspect())
