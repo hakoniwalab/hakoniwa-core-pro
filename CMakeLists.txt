@@ -229,6 +229,13 @@ install(
     DESTINATION "${HAKO_CORE_CONFIG_INSTALL_DIR}"
 )
 
+# Install the CMake toolchain for Zig: the components built on Core use it too
+install(
+    DIRECTORY ${PROJECT_SOURCE_DIR}/cmake/zig/
+    DESTINATION share/hakoniwa/cmake/zig
+    FILES_MATCHING PATTERN "*.cmake" PATTERN "*.py"
+)
+
 # Install PDU offset files
 install(
     DIRECTORY ${PROJECT_SOURCE_DIR}/hakoniwa-pdu-registry/pdu/offset/

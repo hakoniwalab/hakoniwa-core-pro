@@ -27,8 +27,14 @@ MANIFEST_TO_NATIVE_KEY = {
     "client_name_len_max": "HAKO_CLIENT_NAMELEN_MAX",
     "service_name_len_max": "HAKO_SERVICE_NAMELEN_MAX",
 }
+# Core's own files in <prefix>/bin, which other components share.
+CORE_BIN_FILES = frozenset(
+    {"hako-cmd", "hako-cmd.exe", "hako.dll", "assets.dll", "shakoc.dll"}
+)
 PYTHON_BINDING_MODES = frozenset({"abi3", "soabi", "legacy"})
 PYTHON_ABI_FLOOR = "3.12"
+# auto: the host's compiler, and Visual Studio on Windows. zig: Windows without it.
+TOOLCHAINS = ("auto", "zig")
 
 
 class HakoError(RuntimeError):
@@ -132,7 +138,7 @@ def load_simple_yaml(path: Path) -> Dict[str, Any]:
 
 
 def resolve_config(raw: Mapping[str, Any]) -> Dict[str, Any]:
-    root_keys = {"version", "limits", "python", "features", "validation"}
+    root_keys = {"version", "limits", "build", "python", "features", "validation"}
     unknown_root = sorted(set(raw) - root_keys)
     if unknown_root:
         raise ConfigError(f"unknown key(s) under root: {', '.join(unknown_root)}")
@@ -163,6 +169,15 @@ def resolve_config(raw: Mapping[str, Any]) -> Dict[str, Any]:
         if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
             raise ConfigError(f"limits.{key} must be a positive integer")
         resolved_limits[key] = value
+    build_config = raw.get("build", {})
+    if not isinstance(build_config, Mapping):
+        raise ConfigError("build must be a mapping")
+    unknown_build = sorted(set(build_config) - {"toolchain"})
+    if unknown_build:
+        raise ConfigError(f"unknown key(s) under build: {', '.join(unknown_build)}")
+    toolchain = build_config.get("toolchain", "auto")
+    if toolchain not in TOOLCHAINS:
+        raise ConfigError("build.toolchain must be auto or zig")
     python_config = raw.get("python", {})
     if not isinstance(python_config, Mapping):
         raise ConfigError("python must be a mapping")
@@ -219,6 +234,7 @@ def resolve_config(raw: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         "version": 1,
         "limits": resolved_limits,
+        "build": {"toolchain": toolchain},
         "python": {"binding_mode": binding_mode},
         "features": features,
         "validation": {"tests": tests},
@@ -281,6 +297,7 @@ def render_resolved_manifest(
     ]
     for key, value in cfg["limits"].items():
         lines.append(f"  {key}: {value}")
+    lines.extend(["build:", f"  toolchain: {cfg['build']['toolchain']}"])
     lines.extend(
         [
             "features:",
@@ -336,6 +353,71 @@ def prepare_build_config(
         render_resolved_manifest(manifest, native_defaults, cfg),
     )
     return manifest, native_defaults, cfg
+
+
+def uses_zig(cfg: Mapping[str, Any]) -> bool:
+    if cfg["build"]["toolchain"] != "zig":
+        return False
+    if sys.platform != "win32":
+        raise ConfigError("build.toolchain=zig is for Windows")
+    return True
+
+
+def zig_configure_command(
+    build_dir: Path,
+    native_defaults: Path,
+    zig: str,
+    cfg: Mapping[str, Any],
+    native_args: list[str],
+) -> list[str]:
+    """Return the CMake command that win-build.ps1 would run, with Zig and Ninja."""
+    root = repo_root()
+    values = {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": root / "cmake" / "zig" / "zig-windows.cmake",
+        "ZIG_EXECUTABLE": zig,
+        "ZIG_DEF_PYTHON": sys.executable,
+        "HAKO_BUILD_DEFAULTS_FILE": native_defaults,
+        "HAKO_WIN32_SHARED_LIBS": "ON",
+        "CMAKE_INSTALL_PREFIX": os.environ.get("HAKO_INSTALL_PREFIX"),
+    }
+    for key, native_key in MANIFEST_TO_NATIVE_KEY.items():
+        values[native_key] = cfg["limits"][key]
+    # The values that main() hands to every native build driver.
+    for key in (
+        "HAKO_CORE_CONFIG_INSTALL_DIR",
+        "HAKO_PYTHON_INSTALL_DIR",
+        "HAKO_PYTHON_EXECUTABLE",
+        "HAKO_PYTHON_BINDING_MODE",
+        "HAKO_CALLBACK_ASSETS_SHARED",
+        "HAKO_CORE_SHARED",
+        "HAKO_ENABLE_GTEST",
+        "HAKO_CORE_MMAP_PATH",
+    ):
+        values[key] = os.environ.get(key)
+    command = ["cmake", "-G", "Ninja", "-S", str(root), "-B", str(build_dir)]
+    for key, value in values.items():
+        if value is not None:
+            command.append(f"-D{key}={str(value).replace(chr(92), '/')}")
+    return command + native_args
+
+
+def build_with_zig(
+    native_defaults: Path, native_args: list[str], cfg: Mapping[str, Any]
+) -> int:
+    zig = shutil.which("zig")
+    if zig is None:
+        raise HakoError("zig was not found on PATH")
+    build_dir = Path(os.environ["HAKO_BUILD_DIR"])
+    for command in (
+        zig_configure_command(build_dir, native_defaults, zig, cfg, native_args),
+        ["cmake", "--build", str(build_dir)],
+    ):
+        print(">", subprocess.list2cmdline(command))
+        result = subprocess.run(command, cwd=repo_root(), check=False).returncode
+        if result != 0:
+            return result
+    return 0
 
 
 def powershell() -> str:
@@ -432,7 +514,13 @@ def doctor(
         + ("shared hako.dll (experimental)" if cfg["features"]["core_shared"] else "static (default)")
     )
 
-    if sys.platform == "win32":
+    if uses_zig(cfg):
+        for name in ("zig", "ninja"):
+            found = shutil.which(name)
+            checks.append((name, found is not None, found or "not found"))
+        if cfg["validation"]["tests"]:
+            print("validation.tests=true needs a GTest built with Zig (CMAKE_PREFIX_PATH)")
+    elif sys.platform == "win32":
         win_build = root / "win-build.ps1"
         checks.append(("Windows build driver", win_build.is_file(), "win-build.ps1"))
         ps = next(
@@ -710,7 +798,7 @@ def _normalized_architecture(machine: str | None = None) -> str:
 def _artifact_kind(path: Path, installed: Path) -> str:
     if installed.is_dir():
         return "directory"
-    if path.parts and path.parts[0] == "bin":
+    if path.parts and path.parts[0] == "bin" and path.suffix != ".dll":
         return "executable"
     if path.suffix in {".a", ".so", ".dylib", ".dll", ".lib", ".pyd"}:
         return "library"
@@ -740,7 +828,7 @@ def _core_artifacts(install_dir: Path) -> list[tuple[Path, str]]:
         artifacts.extend(
             path.relative_to(install_dir)
             for path in binary_dir.iterdir()
-            if path.is_file() and path.name in {"hako-cmd", "hako-cmd.exe"}
+            if path.is_file() and path.name in CORE_BIN_FILES
         )
 
     library_suffixes = {".a", ".so", ".dylib", ".dll", ".lib"}
@@ -797,7 +885,9 @@ def write_receipt(
         "Linux": "linux",
         "Windows": "windows",
     }.get(platform.system(), platform.system().lower())
-    compiler = _cmake_cache_value(build_dir, "CMAKE_CXX_COMPILER")
+    compiler = (
+        "zig" if uses_zig(cfg) else _cmake_cache_value(build_dir, "CMAKE_CXX_COMPILER")
+    )
     revision = _command_output(["git", "rev-parse", "HEAD"], root)
     limits = cfg["limits"]
     callback_assets_shared = _effective_callback_assets_shared(build_dir)
@@ -1075,7 +1165,10 @@ def main(argv: list[str] | None = None) -> int:
         if native_args and native_args[0] == "--":
             native_args = native_args[1:]
         try:
-            result = build(native_defaults, native_args)
+            if uses_zig(cfg):
+                result = build_with_zig(native_defaults, native_args, cfg)
+            else:
+                result = build(native_defaults, native_args)
             if result == 0:
                 _write_resolved_build_metadata(
                     manifest, native_defaults, cfg, build_dir
