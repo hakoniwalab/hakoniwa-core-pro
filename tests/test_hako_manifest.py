@@ -891,6 +891,22 @@ validation:
             )
             self.assertLess(len(artifacts), 10)
 
+    def test_core_artifacts_list_the_windows_dlls_of_core_only(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            prefix = Path(temp_dir)
+            (prefix / "bin").mkdir()
+            for name in ("hako-cmd.exe", "hako.dll", "assets.dll", "shakoc.dll", "glfw3.dll"):
+                (prefix / "bin" / name).touch()
+            self.assertEqual(
+                HAKO._core_artifacts(prefix),
+                [
+                    (Path("bin/assets.dll"), "library"),
+                    (Path("bin/hako-cmd.exe"), "executable"),
+                    (Path("bin/hako.dll"), "library"),
+                    (Path("bin/shakoc.dll"), "library"),
+                ],
+            )
+
     def test_install_transition_leaves_one_hakopy_for_every_mode(self):
         expected_names = {
             "abi3": "hakopy.abi3.so",

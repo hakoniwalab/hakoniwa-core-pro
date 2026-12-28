@@ -27,6 +27,10 @@ MANIFEST_TO_NATIVE_KEY = {
     "client_name_len_max": "HAKO_CLIENT_NAMELEN_MAX",
     "service_name_len_max": "HAKO_SERVICE_NAMELEN_MAX",
 }
+# Core's own files in <prefix>/bin, which other components share.
+CORE_BIN_FILES = frozenset(
+    {"hako-cmd", "hako-cmd.exe", "hako.dll", "assets.dll", "shakoc.dll"}
+)
 PYTHON_BINDING_MODES = frozenset({"abi3", "soabi", "legacy"})
 PYTHON_ABI_FLOOR = "3.12"
 # auto: the host's compiler, and Visual Studio on Windows. zig: Windows without it.
@@ -794,7 +798,7 @@ def _normalized_architecture(machine: str | None = None) -> str:
 def _artifact_kind(path: Path, installed: Path) -> str:
     if installed.is_dir():
         return "directory"
-    if path.parts and path.parts[0] == "bin":
+    if path.parts and path.parts[0] == "bin" and path.suffix != ".dll":
         return "executable"
     if path.suffix in {".a", ".so", ".dylib", ".dll", ".lib", ".pyd"}:
         return "library"
@@ -824,7 +828,7 @@ def _core_artifacts(install_dir: Path) -> list[tuple[Path, str]]:
         artifacts.extend(
             path.relative_to(install_dir)
             for path in binary_dir.iterdir()
-            if path.is_file() and path.name in {"hako-cmd", "hako-cmd.exe"}
+            if path.is_file() and path.name in CORE_BIN_FILES
         )
 
     library_suffixes = {".a", ".so", ".dylib", ".dll", ".lib"}
