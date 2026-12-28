@@ -28,6 +28,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Test macOS retry decisions
+        if: runner.os == 'Linux' && matrix.config == 'hakoniwa-build.yaml'
+        run: python -m unittest tools/test_retry_macos.py -v
+
       - name: Install GTest (Ubuntu)
         if: runner.os == 'Linux'
         shell: bash
