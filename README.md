@@ -645,6 +645,29 @@ POSIX 版と同様に、以下の環境変数でビルドパラメータを調�
 .\win-build.ps1 -Clean
 ```
 
+#### Visual Studioを使わないbuild（Zig）
+
+[Zig](https://ziglang.org)（0.17.1で確認）とNinjaを`PATH`に置き、manifestで選びます。
+
+```yaml
+build:
+  toolchain: zig
+
+validation:
+  tests: false
+```
+
+```powershell
+python tools/hako.py doctor --config my-build.yaml
+python tools/hako.py build --config my-build.yaml --install-dir C:/hakoniwa
+python tools/hako.py install --config my-build.yaml --install-dir C:/hakoniwa
+```
+
+- `validation.tests: true`にするには、Zigでbuildした GTest が必要です。
+- できたDLLとEXEは、Visual StudioやGCCのruntime DLLを必要としません。
+- ZigのC++ライブラリは、Visual StudioやGCCでbuildしたC++ライブラリとは混ぜられません。C++のAPIを使う側もZigでbuildしてください。
+- CMakeのtoolchainファイルは`share/hakoniwa/cmake/zig`にinstallされ、Coreを使う側のbuildでも使えます。
+
 ## テスト
 
 ### C++ (GTest)

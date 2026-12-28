@@ -113,10 +113,12 @@ endif()
 # OSごとに分岐
 if(WIN32)
     message(STATUS "Configuring for Windows")
-    target_compile_options(
-        hako_asset_python PRIVATE
-        /wd4514 /wd4100 # Windows特有の警告無効化
-    )
+    if(MSVC)
+        target_compile_options(
+            hako_asset_python PRIVATE
+            /wd4514 /wd4100 # Windows特有の警告無効化
+        )
+    endif()
 elseif(UNIX)
     message(STATUS "Configuring for Unix-like system (Ubuntu/Mac)")
     include_directories(${Python_INCLUDE_DIRS})
